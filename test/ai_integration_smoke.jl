@@ -376,6 +376,147 @@ begin
     println("AI integration smoke passed.")
 end
 
+# 区域扫描惯用法端到端(离线伪仪器):模板 antiinterpret → 编译(含 if/else 分支) → 本地 CPU 执行
+# → 断言网格对齐(每键长度 = nx*ny,占位 NaN 落位)。这是"框选区域 → AI 生成任务"的核心正确性。
+begin
+    template = """
+    function pinpoly(px, py, verts)
+        px = parse(Float64, px); py = parse(Float64, py)   # observe-bound marks carry the RAW response string
+        inside = false
+        j = length(verts)
+        for i in 1:length(verts)
+            xi, yi = verts[i]
+            xj, yj = verts[j]
+            if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi
+                inside = !inside
+            end
+            j = i
+        end
+        inside
+    end
+    verts = [(0.0, -5.0e-8), (1.5e-4, -5.0e-8), (5.0e-5, 1.5e-7)]
+    @sweepblock "X" "Virtual" "B" "1e-4,1e-4" "0->2e-4" "T" 0.0 0.0 true begin
+        @sweepblock "Y" "Virtual" "I" "1e-7,1e-7" "-1e-7->1e-7" "A" 0.0 0.0 true begin
+            @readingblock "Virtual" "B" "" "xv" false true true true
+            @readingblock "Virtual" "I" "" "yv" false true true true
+            if pinpoly(xv, yv, verts)
+                @readingblock "Virtual" "Vac" "" "Vac" true false false true
+                @readingblock "Virtual" "Iac" "" "Iac" true false false true
+            else
+                @saveblock "Vac/VirtualInstr/Vac/VIRTUAL::ADDRESS" NaN
+                @saveblock "Iac/VirtualInstr/Iac/VIRTUAL::ADDRESS" NaN
+            end
+        end
+    end
+    """
+    oktb, blocks_tb, errtb = AI.ai_validate_script(template)
+    oktb || error("region-scan template validation failed: " * first(errtb, 200))
+
+    # if/else 分支的 StrideCodeBlock 必须能编译成 Expr(分支文本拼接 + Meta.parse)
+    QIC = QInsControl.QInsControlCore
+    function findif(bks)
+        for bk in bks
+            bk isa QInsControl.StrideCodeBlock && startswith(bk.codes, "if pinpoly") && return bk
+            bk isa QInsControl.StrideCodeBlock && return findif(bk.blocks)
+            (bk isa QInsControl.SweepBlock || bk isa QInsControl.FreeSweepBlock) && return findif(bk.blocks)
+        end
+        nothing
+    end
+    stridebk = findif(blocks_tb)
+    stridebk isa QInsControl.StrideCodeBlock || error("region-scan if/else not found in compiled blocks")
+    compiled_branch = QInsControl.tocodes(stridebk)
+    compiled_branch isa Expr || error("region-scan if/else failed to compile: " *
+        first(sprint(showerror, compiled_branch isa Nothing ? ArgumentError("nothing") : compiled_branch), 120))
+
+    # 编译整个任务并 eval 进 QIC 模块(镜像应用 remote_def_prog 的 eval 语义)
+    compiled = QInsControl.compile(blocks_tb)
+    Core.eval(QIC, compiled)
+
+    # 本地伪仪器 CPU(runtests DataStream 同款接线):可编程双量状态
+    Core.eval(QIC, :(mutable struct FakeVIRegion
+        bx::Float64
+        iy::Float64
+    end))
+    Core.eval(QIC, quote
+        VirtualInstr_B_set(d, v) = (d.bx = tryparse(Float64, string(v)); nothing)
+        VirtualInstr_I_set(d, v) = (d.iy = tryparse(Float64, string(v)); nothing)
+        VirtualInstr_B_get(d) = string(d.bx)
+        VirtualInstr_I_get(d) = string(d.iy)
+        VirtualInstr_Vac_get(d) = "3.25"
+        VirtualInstr_Iac_get(d) = "1.25"
+    end)
+    #编译产物引用 QIC.CPU 全局(eval 进 QIC 模块),必须接线全局而非本地 Processor;
+    #测完恢复 QIC.CPU 原状,避免污染后续测试
+    cpu = QIC.CPU
+    cpu.running[] = true
+    ct = QIC.Controller("VirtualInstr", "VIRTUAL::ADDRESS"; busytimeout = 2)
+    st = QIC.FakeVIRegion(0.0, 0.0)
+    _old_instrs = copy(cpu.instrs)
+    _old_ctrls = copy(cpu.controllers)
+    _old_handlers = copy(cpu.taskhandlers)
+    _old_busy = copy(cpu.taskbusy)
+    lock(() -> push!(cpu.controllers, ct), cpu.lock)
+    cpu.instrs["VIRTUAL::ADDRESS"] = QInsControl.Lockable(st)
+    cpu.exechannels["VIRTUAL::ADDRESS"] = Channel{QIC.INSTRCMD}(Inf)
+    cpu.taskbusy["VIRTUAL::ADDRESS"] = false
+    cpu.taskhandlers["VIRTUAL::ADDRESS"] = true
+    cpu.processtask[] = errormonitor(QIC._routetask(cpu))
+    cpu.tasks["VIRTUAL::ADDRESS"] = errormonitor(QIC.monitorinstr(cpu, "VIRTUAL::ADDRESS"))
+
+    databuf_lc = Channel{Tuple{String,String}}(Inf)
+    progress_lc = Channel{Tuple{Any,Int,Int,Float64}}(Inf)
+    extradatabuf_lc = Channel{Tuple{String,Vector{Any}}}(Inf)
+    invoketask = lock(QIC.SYNCSTATES) do ss
+        QIC.remote_sweep_block(
+            Dict("VirtualInstr/VIRTUAL::ADDRESS" => ct),
+            databuf_lc, progress_lc, extradatabuf_lc, ss
+        )
+    end
+    close(databuf_lc)
+    collected = Dict{String,Vector{Float64}}()
+    for (k, v) in databuf_lc
+        f = tryparse(Float64, v)
+        push!(get!(collected, k, Float64[]), f === nothing ? NaN : f)
+    end
+    # 收尾:停伪路由任务并恢复 QIC.CPU 原状
+    cpu.taskhandlers["VIRTUAL::ADDRESS"] = false
+    put!(cpu.exechannels["VIRTUAL::ADDRESS"], QIC._stopcmd())
+    sleep(0.2)
+    lock(cpu.lock) do
+        delete!(cpu.instrs, "VIRTUAL::ADDRESS")
+        filter!(c -> c != ct, cpu.controllers)
+        delete!(cpu.taskhandlers, "VIRTUAL::ADDRESS")
+        delete!(cpu.taskbusy, "VIRTUAL::ADDRESS")
+        empty!(cpu.instrs); merge!(cpu.instrs, _old_instrs)
+        empty!(cpu.controllers); append!(cpu.controllers, _old_ctrls)
+        empty!(cpu.taskhandlers); merge!(cpu.taskhandlers, _old_handlers)
+        empty!(cpu.taskbusy); merge!(cpu.taskbusy, _old_busy)
+    end
+
+    KX = "Vac/VirtualInstr/Vac/VIRTUAL::ADDRESS"
+    KY = "Iac/VirtualInstr/Iac/VIRTUAL::ADDRESS"
+    for k in (KX, KY, "xv/VirtualInstr/B/VIRTUAL::ADDRESS", "yv/VirtualInstr/I/VIRTUAL::ADDRESS")
+        n = get(collected, k, Float64[])
+        length(n) == 9 || error("region-scan alignment broken: \"$k\" has $(length(n)) pts, want nx*ny=9")
+    end
+    vac = collected[KX]
+    #几何:三角形 [(0,-5e-8),(1.5e-4,-5e-8),(5e-5,1.5e-7)] 在 3x3 网格上只含 (1e-4, 0) 一个格心
+    count(isnan, vac) == 8 || error("region-scan placeholders wrong: $(count(isnan, vac)) NaN of 9")
+    count(!isnan, vac) == 1 || error("region-scan inside-count wrong: $(count(!isnan, vac)) of 9")
+    (!isnan(vac[5]) && vac[5] == 3.25) || error("region-scan inside cell value wrong: $(vac[5])")   #格序 x 优先,第 5 格 = (1e-4, 0)
+    #rangemark 列表走 extradatabuf 通道(Utilities.jl:124),GUI 循环再并入 DATABUF
+    close(extradatabuf_lc)
+    marked = Dict{String,Int}()
+    for (k, vals) in extradatabuf_lc
+        marked[k] = length(vals)
+    end
+    for k in ("Marked X", "Marked Y")
+        get(marked, k, 0) == 3 || error("region-scan rangemark $k = $(get(marked, k, "missing")), want 3 pts")
+    end
+    println("[ok] region-scan idiom end-to-end: compile + run + grid alignment (9 cells, 7 NaN placeholders)")
+    println("AI integration smoke passed.")
+end
+
 # 恢复资产目录环境:本文件为隔离 AI 初始化而重定向了 ENV,不恢复会让
 # 后续测试(ITE 电池启动真实应用)读不到 Languages 等资产而静默降级
 if _prev_qic_assets === nothing

@@ -140,6 +140,61 @@ end
 newfile("name")               # transparently switch to a new data file mid-run
 timeaverage(f, n)             # averaged reading; isarrived / getdata for convergence loops
 
+### Region-scan idiom (scan only inside a polygon; follows the 2D map idiom)
+
+To scan only a polygonal sub-region of a (B, I) style grid: sweep the polygon's BOUNDING
+BOX with the usual two-stage @sweepblock pair (rangemark "X"/"Y" so the axes are known),
+and inside the inner body record EVERY grid point - readings when the point is inside the
+polygon, an explicit NaN placeholder when it is outside. The placeholder keeps one value
+per grid cell so the heatmap's flat columns stay aligned with nx*ny.
+
+Verified mechanics you MUST follow (the sweep loop value is a generated symbol - body
+code CANNOT reference the swept value directly; obtain it via observe-bind reading blocks,
+whose mark name becomes a Julia variable binding the RAW response STRING - parse it before
+numeric use):
+
+```julia
+# point-in-polygon (even-odd ray casting); define once at the top of the script
+function pinpoly(px, py, verts)
+    px = parse(Float64, px); py = parse(Float64, py)   # observe-bound marks carry the RAW response string
+    inside = false
+    j = length(verts)
+    for i in 1:length(verts)
+        xi, yi = verts[i]; xj, yj = verts[j]
+        if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi
+            inside = !inside
+        end
+        j = i
+    end
+    inside
+end
+verts = [(x1, y1), (x2, y2), ...]   # polygon vertices in the units the instrument reports (base unit)
+@sweepblock "X" "<alias>" "<xq>" "<step1,step2>" "<x0->x1>" "<xunit>" dx 1.0 true begin
+    @sweepblock "Y" "<alias>" "<yq>" "<step1,step2>" "<y0->y1>" "<yunit>" dy 0.1 true begin
+        # bind the CURRENT swept values to variables (NON-async, observe+reading):
+        @readingblock "<alias>" "<xq>" "" "xv" false true true true
+        @readingblock "<alias>" "<yq>" "" "yv" false true true true
+        if pinpoly(xv, yv, verts)
+            @readingblock "<alias>" "<q1>" "" "<mark1>" true false false true
+            @readingblock "<alias>" "<q2>" "" "<mark2>" true false false true
+        else
+            @saveblock "<mark1>/<instrnm>/<q1>/<addr>" NaN
+            @saveblock "<mark2>/<instrnm>/<q2>/<addr>" NaN
+        end
+    end
+end
+```
+
+- The @saveblock placeholder key must be BYTE-IDENTICAL to the key the reading block
+  produces ("mark/instrnm/quantity/addr" - the addr comes from the alias table); the
+  grid length is then nx*ny and the heatmap resize idiom works unchanged.
+- The two bind readings (xv/yv) are non-async so they complete before the if; they also
+  record their own columns (isreading=true) - useful to verify the polygon actually
+  filtered points. Their marks must differ from the measured quantities' marks.
+- if/else bodies: put readings in the if branch; ONLY @saveblock lines in the else.
+- Grid sizing: nx = number of x steps, ny = number of y steps; state them in the reply so
+  the user can check runtime before starting.
+
 ### Hard rules
 1. Use ONLY the aliases / quantity names / unit strings listed in the experiment context
    (exact spelling). If something required is missing, say so instead of inventing it.
@@ -212,6 +267,17 @@ bind x/y/z to the PER-POINT reading keys directly.
   under interpolation). Put `aspect=DataAspect()` in the Axis so the diamond is not
   squashed. Recreate the bin ranges inside plotcodes - locals created in processcodes
   are not visible in plotcodes; only the rebound x/y/z/w are.
+
+### Polygon region scans (user-selected region)
+
+For tasks generated from a polygon selection the data uses the region-scan idiom (see the
+DSL reference): every grid cell records a value, cells outside the polygon are NaN - the
+standard heatmap idiom shows the region automatically. Add the polygon outline in
+`processfigurecodes` with the LITERAL vertices (data space, closed by repeating the first
+vertex):
+`lines!(content(figure[1,1][1,1]), Point2f[(x1,y1),...,(x1,y1)]; color=:red, linewidth=2)`
+(escape properly inside JSON strings). Keep `interpolate=false` so NaN cells do not blur
+into the region, and `aspect=DataAspect()` when the axes share physical units.
 
 ### Delivering plot configs (```json fence; consumed by the To-Plot button and create_plot/update_plot)
 

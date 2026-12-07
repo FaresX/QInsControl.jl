@@ -335,25 +335,286 @@ function aiaskplot(name::AbstractString, fid::AbstractString)
     end
 end
 
+# ============ 多边形区域选区 → AI 生成区域扫描任务与绘图 ============
+# 纯数据层原则(规避 DataInspector/pick 的 GL 状态污染):点击在 ImGui 侧捕获,数据坐标经
+# Makie.mouseposition(纯 CPU 矩阵逆变换)获取;多子图消歧用 ax.scene.viewport[] 包含判定
+# (pixelarea 在本 Makie 版本已废弃移除,hovered_scene 是未实现存根);overlay 画在 ImGui
+# 前景绘制列表——点击时同步记录数据坐标与屏幕像素,选区期间相机交互已禁用,映射冻结零换算,
+# 完全不往 GLMakie scene 里动态加 plot(嵌入式渲染路径不保证新 plot 的上传)。
+
+const PLOTSEL = Dict{String,Dict{Symbol,Any}}()   #fid → 选区状态(on/axs/verts/spx/lastax/name)
+
+selaxes(fig) = filter(x -> x isa Makie.Axis, fig.content)   #仅 2D 坐标轴(Axis3/LScene 类型不同天然排除)
+
+function selstart!(fid::String, name::AbstractString, dtp)
+    haskey(FIGURES, fid) || return false
+    fig = FIGURES[fid]
+    axs = selaxes(fig)
+    isempty(axs) && return false   #无 2D 坐标轴:菜单置灰,不进入
+    selstop!(fid)                  #重复进入先清旧状态
+    sel = Dict{Symbol,Any}(
+        :on => Ref(true), :axs => axs, :name => String(name),
+        :verts => Makie.Point2f[],        #数据坐标(喂 AI)
+        :spx => Tuple{Float32,Float32}[], #点击时的 ImGui 屏幕像素(画 overlay 用)
+        :vax => Any[],                    #每顶点所属 Axis(拖拽时按顶点换算数据坐标)
+        :closed => Ref(false), :dragidx => Ref(-1),
+        :selidx => Ref(0),                #选中的顶点(0=无):Delete 键删除与右键菜单删除都作用在它上
+        :lastax => nothing,
+    )
+    for ax in axs
+        try   #禁用相机交互防拖拽冲突;API 不可用则降级(单击加点与拖拽平移可共存)
+            Makie.deactivate_interaction!(ax, :dragpan)
+            Makie.deactivate_interaction!(ax, :scrollzoom)
+            Makie.deactivate_interaction!(ax, :rectanglezoom)
+        catch
+        end
+    end
+    #冻结实时刷新:新数据会移动 finallimits(视图缩放),overlay 与顶点的屏幕位置漂移,
+    #相机的每帧禁用也会被 figure 重建抵消;退出选区时恢复
+    sel[:dtp] = dtp
+    sel[:rt_saved] = Bool[s.isrealtime for s in dtp.dtpk.series]
+    for dtss in dtp.dtpk.series
+        dtss.isrealtime = false
+    end
+    PLOTSEL[fid] = sel
+    return true
+end
+
+function selstop!(fid::String)
+    sel = get(PLOTSEL, fid, nothing)
+    sel === nothing && return
+    haskey(sel, :dtp) && for (i, dtss) in enumerate(sel[:dtp].dtpk.series)
+        i <= length(sel[:rt_saved]) && (dtss.isrealtime = sel[:rt_saved][i])
+    end
+    for ax in sel[:axs]
+        try   #恢复选区期间禁用的相机交互
+            Makie.activate_interaction!(ax, :dragpan)
+            Makie.activate_interaction!(ax, :scrollzoom)
+            Makie.activate_interaction!(ax, :rectanglezoom)
+        catch
+        end
+    end
+    delete!(PLOTSEL, fid)
+    return
+end
+
+"目标 Axis 判定(纯 Makie 侧,无 ImGui 坐标换算):对每个 2D Axis 求 mouseposition
+(DataInspector 同款管线,已实证),落点在其 finallimits 内者即为目标。
+ImGui 侧的 origin/rect/pixelarea 换算全部弃用——坐标系不统一是连续几个版本的坑。"
+function selaxisat(axs)
+    for a in axs
+        pt = Makie.mouseposition(a.scene)
+        lim = a.finallimits[]
+        o, w = Makie.minimum(lim), Makie.widths(lim)
+        (o[1] <= pt[1] <= o[1] + w[1] && o[2] <= pt[2] <= o[2] + w[2]) && return (a, pt)
+    end
+    return nothing
+end
+
+"新增顶点:数据坐标来自 selaxisat;屏幕像素即点击位置(选区期间相机交互已禁用,
+数据↔屏幕映射冻结,overlay 直接画在点击处,零换算)。"
+function seladd!(fid::String, fig)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    hit = selaxisat(sel[:axs])
+    hit === nothing && return
+    ax, pt = hit
+    mouse = CImGui.GetMousePos()
+    push!(sel[:verts], Makie.Point2f(pt[1], pt[2]))
+    push!(sel[:spx], (Float32(mouse.x), Float32(mouse.y)))
+    push!(sel[:vax], ax)
+    sel[:lastax] = ax
+    sel[:closed][] = false                               #改动顶点序列后回到未闭合
+    return
+end
+
+"拖拽已存在顶点:按住已有顶点移动时逐帧更新其数据坐标与屏幕像素"
+function seldrag!(fid::String, fig)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    idx = sel[:dragidx][]
+    1 <= idx <= length(sel[:verts]) || return
+    ax = sel[:vax][idx]
+    ax === nothing && return
+    pt = Makie.mouseposition(ax.scene)
+    sel[:verts][idx] = Makie.Point2f(pt[1], pt[2])
+    mouse = CImGui.GetMousePos()
+    sel[:spx][idx] = (Float32(mouse.x), Float32(mouse.y))
+    return
+end
+
+"命中已存在顶点(9px 容差):返回 1 基索引或 0"
+function selhitvert(sel)
+    mouse = CImGui.GetMousePos()
+    for (i, p) in enumerate(sel[:spx])
+        dx = mouse.x - p[1]; dy = mouse.y - p[2]
+        dx * dx + dy * dy <= 81 && return i
+    end
+    return 0
+end
+
+function selundo!(fid::String)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    isempty(sel[:verts]) || (pop!(sel[:verts]); pop!(sel[:spx]); pop!(sel[:vax]))
+    sel[:closed][] = false
+    sel[:selidx][] = 0
+    return
+end
+
+function selclear!(fid::String)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    empty!(sel[:verts]); empty!(sel[:spx]); empty!(sel[:vax])
+    sel[:closed][] = false
+    sel[:selidx][] = 0
+    return
+end
+
+"删除任意顶点(单击选中后 Delete 键/右键菜单删除,索引即选中项);同时复位拖拽与选中状态"
+function seldeletevert!(fid::String, idx::Int)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    (1 <= idx <= length(sel[:verts])) || return
+    deleteat!(sel[:verts], idx)
+    deleteat!(sel[:spx], idx)
+    deleteat!(sel[:vax], idx)
+    sel[:closed][] = false
+    sel[:dragidx][] = -1
+    sel[:selidx][] = 0
+    return
+end
+
+"闭合多边形:顶点(数据坐标)+ 目标 Axis 信息组装 JSON,经 AIINJECT 预填进聊天输入框"
+function selfinish!(fid::String)
+    sel = get(PLOTSEL, fid, nothing)
+    (sel === nothing || !sel[:on][]) && return
+    ax = get(sel, :lastax, nothing)
+    ax === nothing && return
+    length(sel[:verts]) < 3 && (@warn "[AI] region needs at least 3 vertices"; return)
+    #区域必须落在同一子图(跨子图的顶点无法构成一个扫描区域)
+    allof = length(unique(map(objectid, sel[:vax]))) == 1
+    allof || (@warn "[AI] region vertices span multiple sub-plots - finish on one sub-plot"; return)
+    verts = [(round(p[1]; sigdigits = 8), round(p[2]; sigdigits = 8)) for p in sel[:verts]]
+    xs = first.(verts); ys = last.(verts)
+    bbox = [round(minimum(xs); sigdigits = 8), round(minimum(ys); sigdigits = 8),
+            round(maximum(xs); sigdigits = 8), round(maximum(ys); sigdigits = 8)]
+    steps = [max(5, round(Int, (bbox[3] - bbox[1]) / 20)), max(5, round(Int, (bbox[4] - bbox[2]) / 20))]
+    payload = Dict(
+        "kind" => "region_scan", "plot" => sel[:name],
+        "xlabel" => ax.xlabel[], "ylabel" => ax.ylabel[],
+        "vertices" => verts, "bbox" => bbox, "suggested_steps" => steps,
+    )
+    QInsControlAI.AIINJECT[] = string(
+        "我在绘图 \"", sel[:name], "\" 上框选了一个多边形区域(JSON 如下)。请按提示词的区域扫描惯用法:",
+        "① 生成只扫该区域的任务脚本(边界框两段式 sweep + if/else 跳点 + @saveblock NaN 占位,注意 @saveblock 键与读数键逐字一致);",
+        "② 生成对应的热图绘图配置(区域外 NaN 自动空白 + 多边形描边)。两个产物都直接用 create_task / create_plot 交付。\n",
+        JSON.json(payload))
+    selstop!(fid)
+    return
+end
+
 function renderplots(dtps::Vector{DataPlot}, id)
     for (i, dtp) in enumerate(dtps)
-        dtp.showplot || continue
+        dtp.showplot || (haskey(PLOTSEL, stcstr(id, "-", i)) && selstop!(stcstr(id, "-", i)); continue)
         ws = (
             dtp.plot.size[1] + 2unsafe_load(IMGUISTYLE.WindowPadding.x),
             dtp.plot.size[2] + 2unsafe_load(IMGUISTYLE.WindowPadding.y) + CImGui.GetFrameHeight()
         )
         CImGui.SetNextWindowSize(ws, CImGui.ImGuiCond_Once)
-        nm = stcstr(MORESTYLE.Icons.Plot, " ", mlstr("Plot"), " ", i, " ", dtp.name, "###", id, "-", i, "dtv")
+        fid = stcstr(id, "-", i)
+        sel = get(PLOTSEL, fid, nothing)
+        #选区状态进标题(不占布局、不遮挡绘图):[选区 N 点·已闭合]
+        selactive = sel !== nothing && sel[:on][]
+        nm = stcstr(
+            MORESTYLE.Icons.Plot, " ", mlstr("Plot"), " ", i, " ", dtp.name,
+            selactive ? stcstr(" [", mlstr("region selection"), ": ", length(sel[:verts]),
+                mlstr(" pts"), sel[:closed][] ? "·" * mlstr("closed") : "", "]") : "",
+            "###", id, "-", i, "dtv"
+        )
         begun, own, popenarg = @c BeginNoClose(nm, &dtp.showplot, true; hastitle=true)
         if begun
             SetWindowShadow()
-            fid = stcstr(id, "-", i)
             QPlot(dtp.plot, fid)
-            #右键绘图窗口 → 截图发给 AI(视觉模型)
+            if selactive
+                #实时刷新会重建 figure 并把交互恢复默认——每帧重新禁用,否则拖拽顶点时
+                #相机的拖拽/滚轮缩放会同时生效(用户实测的冲突来源)
+                for ax in sel[:axs]
+                    try
+                        Makie.deactivate_interaction!(ax, :dragpan)
+                        Makie.deactivate_interaction!(ax, :scrollzoom)
+                        Makie.deactivate_interaction!(ax, :rectanglezoom)
+                    catch
+                    end
+                end
+                #门控:本窗口须为焦点(点击其他窗口/窗口外不误加点);弹窗打开时不响应。
+                #目标 Axis 与数据坐标完全由 Makie 侧判定(selaxisat),ImGui 坐标不参与
+                gate = CImGui.IsWindowFocused(CImGui.ImGuiFocusedFlags_RootAndChildWindows) &&
+                       !CImGui.IsPopupOpen(C_NULL, CImGui.ImGuiPopupFlags_AnyPopupId)
+                #左键:命中已有点 → 选中并进入拖拽;点空白 → 加新点并清选中
+                if gate && CImGui.IsMouseClicked(0)
+                    hit = selhitvert(sel)
+                    sel[:selidx][] = hit
+                    sel[:dragidx][] = hit
+                    hit == 0 && haskey(FIGURES, fid) && seladd!(fid, FIGURES[fid])
+                end
+                gate && sel[:dragidx][] > 0 && CImGui.IsMouseDown(0) &&
+                    haskey(FIGURES, fid) && seldrag!(fid, FIGURES[fid])
+                #右键点到顶点上:直接选中它(随后弹出的窗口菜单就停在该点旁,可直接删)
+                gate && CImGui.IsMouseReleased(1) && (sel[:selidx][] = selhitvert(sel); nothing)
+                #Delete 键删除选中点
+                gate && sel[:selidx][] > 0 && CImGui.IsKeyPressed(CImGui.ImGuiKey_Delete) &&
+                    seldeletevert!(fid, sel[:selidx][])
+                !CImGui.IsMouseDown(0) && (sel[:dragidx][] = -1)
+            end
+            #右键绘图窗口 → 区域选区 / 截图发给 AI(视觉模型)
             if CImGui.BeginPopupContextItem()
+                if sel === nothing || !sel[:on][]
+                    axs = haskey(FIGURES, fid) ? selaxes(FIGURES[fid]) : Makie.Axis[]
+                    isempty(axs) && CImGui.TextDisabled(mlstr("no 2D axis in this plot"))
+                    CImGui.MenuItem(
+                        stcstr(MORESTYLE.Icons.SelectPath, " ", mlstr("Polygon region for AI scan")), C_NULL, false, !isempty(axs)
+                    ) && selstart!(fid, dtp.name, dtp)
+                else
+                    CImGui.MenuItem(mlstr("Undo last vertex"), C_NULL, false, true) && selundo!(fid)
+                    CImGui.MenuItem(mlstr("Clear vertices"), C_NULL, false, true) && selclear!(fid)
+                    CImGui.MenuItem(
+                        mlstr("Close polygon (connect first & last)"), C_NULL, false,
+                        length(sel[:verts]) >= 3 && !sel[:closed][]
+                    ) && (sel[:closed][] = true)
+                    #删除选中的顶点:先单击选中,再右键(菜单就停在该点旁)或按 Delete
+                    sel[:selidx][] > 0 && sel[:selidx][] <= length(sel[:verts]) &&
+                        CImGui.MenuItem(
+                            stcstr(mlstr("Delete selected vertex"), " ", sel[:selidx][]),
+                            C_NULL, false, true
+                        ) && seldeletevert!(fid, sel[:selidx][])
+                    CImGui.MenuItem(mlstr("Finish and ask AI to generate"), C_NULL, false, true) && selfinish!(fid)
+                    CImGui.MenuItem(mlstr("Exit region selection"), C_NULL, false, true) && selstop!(fid)
+                end
+                CImGui.Separator()
                 CImGui.MenuItem(stcstr(MORESTYLE.Icons.AIAssistant, " ", mlstr("Ask AI about this plot"))) &&
                     aiaskplot(dtp.name, fid)
                 CImGui.EndPopup()
+            end
+            #顶点 overlay:ImGui 前景绘制列表(相机交互已禁用,屏幕位置在点击时冻结);
+            #已闭合时补画首尾连接边;拖拽中的顶点高亮
+            if selactive
+                fdl = CImGui.GetForegroundDrawList()
+                sps = sel[:spx]
+                col = CImGui.GetColorU32(CImGui.ImGuiCol_Text)
+                for j in 2:length(sps)
+                    CImGui.AddLine(fdl, sps[j-1], sps[j], col, 2)
+                end
+                sel[:closed][] && length(sps) >= 3 && CImGui.AddLine(fdl, sps[end], sps[1], col, 2)
+                selcol = CImGui.ColorConvertFloat4ToU32(CImGui.ImVec4(MORESTYLE.Colors.WarnText...))
+                for (j, p) in enumerate(sps)
+                    CImGui.AddCircleFilled(fdl, p, 5, col)
+                    picked = sel[:selidx][] == j
+                    CImGui.AddCircle(
+                        fdl, p, picked ? 11 : (sel[:dragidx][] == j ? 12 : 8),
+                        picked ? selcol : col
+                    )
+                end
             end
         end
         @c EndNoClose(own, &dtp.showplot, popenarg)
