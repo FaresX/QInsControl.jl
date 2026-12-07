@@ -160,7 +160,9 @@ function applyallchrome!(dark::Bool; force::Bool = false)
     return
 end
 
-isthemedark(color::Vector{Cfloat}) = (0.2126color[1] + 0.7152color[2] + 0.0722color[3]) < 0.5
+#接受任意实数元素向量(Float32/Float64 皆可):调用方既有 IMGUISTYLE 的 Cfloat 路径,
+#也有 JLD2/toml 解析的 Float64 路径(曾因签名过窄在壁纸调参器里 MethodError)
+isthemedark(color::Vector{<:Real}) = (0.2126color[1] + 0.7152color[2] + 0.0722color[3]) < 0.5
 
 function currentglfwwindow()
     ext = Base.get_extension(CImGui, :GlfwOpenGLBackend)

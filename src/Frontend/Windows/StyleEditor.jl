@@ -453,7 +453,7 @@ let
                 setproperty!(style_ref, var, unsafe_load(getproperty(IMNODESSTYLE, var)))
             end
             storecolors = Cuint[]
-            for i in eachindex(instances(lib.ImNodesCol_)[1:end-1])
+            for i in eachindex(instances(lib.ImNodesCol_)[1:(end-1)])
                 push!(storecolors, CImGui.c_get(IMNODESSTYLE.Colors, i - 1))
             end
             style_ref.Colors = QImNodesColors(CImGui.ColorConvertU32ToFloat4.(storecolors)...)
@@ -464,7 +464,7 @@ let
                 var == :Colors && continue
                 setproperty!(IMNODESSTYLE, var, getproperty(style_ref, var))
             end
-            for i in eachindex(instances(lib.ImNodesCol_)[1:end-1])
+            for i in eachindex(instances(lib.ImNodesCol_)[1:(end-1)])
                 CImGui.c_set!(IMNODESSTYLE.Colors, i - 1, CImGui.ColorConvertFloat4ToU32(style_ref.Colors[i]))
             end
         end
@@ -510,7 +510,7 @@ let
                         CImGui.LogToTTY()
                     end
                     CImGui.LogText("ImVec4* colors = imnodes_GetStyle().colors;\n")
-                    for col in instances(lib.ImNodesCol_)[1:end-1]
+                    for col in instances(lib.ImNodesCol_)[1:(end-1)]
                         if !output_only_modified || style_ref.Colors[Int(col)+1] != CImGui.c_get(IMNODESSTYLE.Colors, col)
                             CImGui.LogText(
                                 string(
@@ -551,7 +551,7 @@ let
                     )
                 )
                 CImGui.BeginChild("imnodes Colors", (0, 0), false, CImGui.ImGuiWindowFlags_HorizontalScrollbar)
-                for col in instances(lib.ImNodesCol_)[1:end-1]
+                for col in instances(lib.ImNodesCol_)[1:(end-1)]
                     CImGui.PushID(string(col))
                     ImGuiTextFilter_PassFilter(filter, pointer(string(col)), C_NULL) || continue
                     col_imvec4 = CImGui.ColorConvertU32ToFloat4(CImGui.c_get(IMNODESSTYLE.Colors, col))
@@ -802,7 +802,7 @@ function loadstyle(style_ref::QImGuiStyle)
         var == :Colors && continue
         setproperty!(IMGUISTYLE, var, unsafe_load(getproperty(IMGUISTYLE_REF[], var)))
     end
-    for i in 0:CImGui.ImGuiCol_COUNT-1
+    for i in 0:(CImGui.ImGuiCol_COUNT-1)
         CImGui.c_set!(IMGUISTYLE.Colors, i, CImGui.c_get(IMGUISTYLE_REF[].Colors, i))
     end
 end
@@ -811,7 +811,7 @@ function loadstyle(style_ref::QImNodesStyle)
         var == :Colors && continue
         setproperty!(IMNODESSTYLE, var, getproperty(style_ref, var))
     end
-    for i in eachindex(instances(lib.ImNodesCol_)[1:end-1])
+    for i in eachindex(instances(lib.ImNodesCol_)[1:(end-1)])
         CImGui.c_set!(IMNODESSTYLE.Colors, i - 1, CImGui.ColorConvertFloat4ToU32(style_ref.Colors[i]))
     end
 end
@@ -833,17 +833,153 @@ function loadstyle(ustyle::UnionStyle)
     end
 end
 
+# —— 主题壁纸实时调参器:渐变/光晕参数实时预览,保存写 <主题名>.png 并全窗口即时生效 ——
+mutable struct WallpaperDesigner
+    c1::Vector{Cfloat}      # 渐变起点(暗角)
+    c2::Vector{Cfloat}      # 渐变终点
+    glowc::Vector{Cfloat}   # 光晕颜色
+    glows::Cfloat           # 光晕强度
+    glowr::Cfloat           # 光晕半径
+    center::Vector{Cfloat}  # 光晕中心(归一化坐标)
+    theme::String           # 当前编辑的主题名
+    key::Tuple              # 上次生成预览的参数快照
+end
+const WALLDESIGNER = WallpaperDesigner(
+    [0.8, 0.85, 0.88], [0.87, 0.96, 0.95], [0.3, 0.5, 0.8], 0.18f0, 0.5f0, [0.76, 0.26], "", ())
+const WALLPREVIEW = Ref{Union{Nothing,CImGui.ImTextureRef}}(nothing)
+const WALLPREVIEWW = 320
+const WALLPREVIEWH = 180
+
+# 与 scripts/make_theme_wallpapers.jl 同一套派生公式:从主题 WindowBg + 强调色得初始参数。
+# 若主题 toml 保存过 [wallpaper] 调参段(Save 时写入),则优先读取——保证预览与已应用
+# 的壁纸文件一致(否则重启后派生 Reset 回默认,预览与用户保存的壁纸不匹配)。
+function derivewallpaperparams!(theme::String=CONF.Style.default)
+    u = get(STYLES, theme, nothing)
+    isnothing(u) && return
+    tomlp = joinpath(CONF.Style.dir, "$theme.toml")
+    if isfile(tomlp)
+        saved = @trypasse get(TOML.parsefile(tomlp), "wallpaper", nothing) nothing
+        if saved isa Dict && haskey(saved, "c1") && haskey(saved, "glows")
+            try
+                WALLDESIGNER.c1 = Cfloat.(saved["c1"])
+                WALLDESIGNER.c2 = Cfloat.(saved["c2"])
+                WALLDESIGNER.glowc = Cfloat.(saved["glowc"])
+                WALLDESIGNER.glows = Cfloat(saved["glows"])
+                WALLDESIGNER.glowr = Cfloat(saved["glowr"])
+                WALLDESIGNER.center = Cfloat.(saved["center"])
+                WALLDESIGNER.theme = theme
+                WALLDESIGNER.key = ()
+                return
+            catch
+            end
+        end
+    end
+    u = get(STYLES, theme, nothing)
+    isnothing(u) && return
+    wb = collect(Float64, u.imguistyle.Colors.WindowBg)[1:3]
+    isdark = isthemedark(wb)
+    accent = collect(Float64, u.morestyle.Colors.AccentBottom[1:3])
+    WALLDESIGNER.c1 = Cfloat.(isdark ? darkencolor(wb, 0.30) : darkencolor(wb, 0.12))
+    WALLDESIGNER.c2 = Cfloat.(isdark ? liftcolor(mixcolor(wb, accent, 0.10), 0.05) : liftcolor(mixcolor(wb, accent, 0.16), 0.04))
+    WALLDESIGNER.glowc = Cfloat.(isdark ? mixcolor(accent, [1.0, 1.0, 1.0], 0.15) : accent)
+    WALLDESIGNER.glows = Cfloat(isdark ? 0.20 : 0.18)
+    WALLDESIGNER.glowr = 0.5f0
+    WALLDESIGNER.center = [0.76f0, 0.26f0]
+    WALLDESIGNER.theme = theme
+    WALLDESIGNER.key = ()
+    return
+end
+
+# 壁纸合成:c1/c2 的 alpha = 该端壁纸的不透明度(向主题 WindowBg 底色混合,可做
+# "一端更透"的渐变);glow alpha 作为光晕强度系数。输出为不透明 PNG(合成已烘焙,
+# 11 个壁纸窗口共享同一文件,渲染端无需再处理透明)。
+function theme_wallpaper_image(w::Int, h::Int, c1, c2; glow_center, glow_color, glow_strength, glow_radius, winbg)
+    n0f8 = getfield(
+        first(mm for (id, mm) in Base.loaded_modules if id.name == "FixedPointNumbers"), :N0f8
+    )
+    wb = Float64.(winbg[1:3])
+    a1 = min(1.0, max(0.0, c1[4]))
+    a2 = min(1.0, max(0.0, c2[4]))
+    ag = min(1.0, max(0.0, glow_color[4]))
+    img = Matrix{RGBA{n0f8}}(undef, h, w)
+    for y in 1:h, x in 1:w
+        t = 0.5 * (x / w + y / h)
+        α = a1 + (a2 - a1) * t
+        r = c1[1] + (c2[1] - c1[1]) * t
+        g = c1[2] + (c2[2] - c1[2]) * t
+        b = c1[3] + (c2[3] - c1[3]) * t
+        d = hypot((x - 1) / w - glow_center[1], (y - 1) / h - glow_center[2])
+        f = glow_strength * ag * exp(-(d / glow_radius)^2)
+        r += (glow_color[1] - r) * f
+        g += (glow_color[2] - g) * f
+        b += (glow_color[3] - b) * f
+        r = wb[1] * (1 - α) + r * α
+        g = wb[2] * (1 - α) + g * α
+        b = wb[3] * (1 - α) + b * α
+        img[y, x] = RGBA{n0f8}(min(1.0, max(0.0, r)), min(1.0, max(0.0, g)), min(1.0, max(0.0, b)), 1.0)
+    end
+    img
+end
+
+# 保存全尺寸 PNG 并让所有窗口即时生效(清纹理缓存 + applytheme! 重广播)
+function savewallpaperpng!(theme::String=CONF.Style.default)
+    isempty(theme) && return
+    dir = joinpath(ENV["QInsControlAssets"], "Styles/Backgrounds")
+    isdir(dir) || mkpath(dir)
+    path = joinpath(dir, "$theme.png")
+    u = get(STYLES, theme, nothing)
+    isnothing(u) && return
+    FileIO.save(path, theme_wallpaper_image(1600, 900, WALLDESIGNER.c1, WALLDESIGNER.c2;
+        glow_center=(WALLDESIGNER.center[1], WALLDESIGNER.center[2]),
+        glow_color=WALLDESIGNER.glowc, glow_strength=WALLDESIGNER.glows, glow_radius=WALLDESIGNER.glowr,
+        winbg=u.imguistyle.Colors.WindowBg))
+    u.morestyle.Variables.Wallpaper = "Styles/Backgrounds/$theme.png"
+    tomlo = joinpath(CONF.Style.dir, "$theme.toml")
+    isfile(tomlo) && @trycatch mlstr("saving wallpaper token failed!!!") begin
+        t = TOML.parsefile(tomlo)
+        t["morestyle"]["Variables"]["Wallpaper"] = "Styles/Backgrounds/$theme.png"
+        # 调参参数随主题持久化(重启后调参器读取,保证预览与已应用壁纸一致)
+        t["wallpaper"] = Dict(
+            "c1" => collect(Float64.(WALLDESIGNER.c1)),
+            "c2" => collect(Float64.(WALLDESIGNER.c2)),
+            "glowc" => collect(Float64.(WALLDESIGNER.glowc)),
+            "glows" => Float64(WALLDESIGNER.glows),
+            "glowr" => Float64(WALLDESIGNER.glowr),
+            "center" => collect(Float64.(WALLDESIGNER.center)),
+        )
+        open(tomlo, "w") do io
+            TOML.print(io, t)
+        end
+    end
+    destroyimage!(path)
+    applytheme!(; applywallpaper=true)
+    return
+end
+
 # 主题应用中枢:CLEARCOLOR 与 MORESTYLE.Colors.ClearColor 共享同一向量(原地更新即热更);
-# 窗口外观(圆角/标题栏明暗)幂等重调;壁纸仅在显式切换主题时同步(applywallpaper=true),
-# 启动时仅当用户从未自定义壁纸(仍为出厂默认图)时随主题采用,其余情况 conf.toml 优先。
-function applytheme!(; applywallpaper::Bool = false)
-    applyallchrome!(isthemedark(MORESTYLE.Colors.ClearColor); force = true)
+# 壁纸归属判定:与某套主题同名的壁纸(<ThemeName>.png)属于主题机制,随主题切换;
+# 其余路径(出厂默认图、用户自选文件)属于用户。启动路径(applywallpaper=false)只在
+# 当前壁纸属于主题机制时采纳主题壁纸——用户自选壁纸不会被启动覆盖;显式切换主题
+# (applywallpaper=true)总是采纳新主题壁纸。想改主题自带壁纸 = 改主题 toml 的
+# Wallpaper 字段(StyleEditor Variables 页可编辑)。
+isthemewallpaper(path::AbstractString) =
+    endswith(path, "defaultwallpaper.png") ||
+        splitext(basename(path))[1] in keys(STYLES)
+
+function applytheme!(; applywallpaper::Bool=false)
+    applyallchrome!(isthemedark(MORESTYLE.Colors.ClearColor); force=true)
     if !isempty(MORESTYLE.Variables.Wallpaper)
         wp = MORESTYLE.Variables.Wallpaper
         ispath(wp) || (wp = joinpath(ENV["QInsControlAssets"], wp))
-        if isfile(wp) && (applywallpaper || endswith(CONF.BGImage.main.path, "defaultwallpaper.png"))
-            CONF.BGImage.main.path = wp
-            CONF.BGImage.main.use = true
+        if isfile(wp)
+            # 每个可应用壁纸的窗口槽位独立判定归属:主题机制壁纸(出厂默认图/与主题
+            # 同名/未设置)随主题换装到所有窗口;用户自选壁纸仅在显式切换主题时被换装
+            for f in fieldnames(OptBGImage)
+                slot = getproperty(CONF.BGImage, f)
+                applywallpaper || isempty(slot.path) || isthemewallpaper(slot.path) || continue
+                slot.path = wp
+                slot.use = true
+            end
         end
     end
     return
@@ -858,7 +994,7 @@ let
     showmorestyle::Bool = false
     windows::Vector{String} = [
         "Main", "Circuit", "Instruments", "Registration",
-        "FileTree", "FileViewer", "Formatter", "Console", "Logger", "Preferences"
+        "FileTree", "FileViewer", "Formatter", "Console", "Logger", "Preferences", "AIAssistant"
     ]
     global function StyleEditor()
         ws = CImGui.GetWindowWidth()
@@ -926,7 +1062,7 @@ let
                 scale = CImGui.GetWindowDpiScale()
                 IMGUISTYLE.FontScaleDpi = scale
                 ImGuiStyle_ScaleAllSizes(IMGUISTYLE, scale / MORESTYLE.Variables.ImGuiScale)
-                applytheme!(; applywallpaper = true)
+                applytheme!(; applywallpaper=true)
             end
         end
         CImGui.PopItemWidth()
@@ -956,42 +1092,101 @@ let
                 CImGui.EndTabItem()
             end
             if CImGui.BeginTabItem(mlstr("Wallpapers"))
-                CImGui.BeginChild("Wallpapers")
-                for (i, fnm) in enumerate(fieldnames(OptBGImage))
-                    CImGui.PushID(i)
-                    bg = getproperty(CONF.BGImage, fnm)
-                    bgpath = bg.path
-                    CImGui.PushItemWidth(ws / 2)
-                    inputbgpath = @c InputTextRSZ("##BGImage-path", &bgpath)
-                    CImGui.PopItemWidth()
-                    CImGui.SameLine()
-                    selectbgpath = CImGui.Button(stcstr(MORESTYLE.Icons.SelectPath, "##BGImage-path"))
-                    selectbgpath && (bgpath = pick_file(abspath(bgpath); filterlist="png,jpg,jpeg,tif,bmp;gif"))
-                    CImGui.SameLine()
-                    if @c CImGui.Checkbox("##useall", &bg.use)
-                        bg.use ? createimage(bgpath; showsize=CONF.Basic.windowsize) : destroyimage!(bgpath)
-                    end
-                    CImGui.SameLine()
-                    CImGui.Text(windows[i])
-                    if inputbgpath || selectbgpath
-                        if fnm != :main && bgpath == ""
-                            destroyimage!(bg.path)
-                            bg.path = bgpath
-                        elseif isfile(bgpath)
-                            destroyimage!(bg.path)
-                            bg.path = bgpath
-                            createimage(bgpath; showsize=CONF.Basic.windowsize)
-                        else
+                if CImGui.BeginTabBar("Wallpapers")
+                    if CImGui.BeginTabItem(mlstr("Select Wallpapers"))
+                        CImGui.BeginChild("Wallpapers")
+                        for (i, fnm) in enumerate(fieldnames(OptBGImage))
+                            CImGui.PushID(i)
+                            bg = getproperty(CONF.BGImage, fnm)
+                            bgpath = bg.path
+                            CImGui.PushItemWidth(ws / 2)
+                            inputbgpath = @c InputTextRSZ("##BGImage-path", &bgpath)
+                            CImGui.PopItemWidth()
                             CImGui.SameLine()
-                            CImGui.TextColored(MORESTYLE.Colors.ErrorText, mlstr("path does not exist!!!"))
+                            selectbgpath = CImGui.Button(stcstr(MORESTYLE.Icons.SelectPath, "##BGImage-path"))
+                            selectbgpath && (bgpath = pick_file(abspath(bgpath); filterlist="png,jpg,jpeg,tif,bmp;gif"))
+                            CImGui.SameLine()
+                            if @c CImGui.Checkbox("##useall", &bg.use)
+                                bg.use ? createimage(bgpath; showsize=CONF.Basic.windowsize) : destroyimage!(bgpath)
+                            end
+                            CImGui.SameLine()
+                            CImGui.Text(windows[i])
+                            # 恢复该窗口的主题壁纸(用户自选壁纸可随时一键还原)
+                            CImGui.SameLine()
+                            resettheme = CImGui.Button(MORESTYLE.Icons.InstrumentsManualRef)
+                            ItemTooltip(mlstr("恢复主题壁纸"))
+                            if resettheme && !isempty(MORESTYLE.Variables.Wallpaper)
+                                wp = MORESTYLE.Variables.Wallpaper
+                                ispath(wp) || (wp = joinpath(ENV["QInsControlAssets"], wp))
+                                isfile(wp) && (bg.path = wp; bg.use = true)
+                            end
+                            if inputbgpath || selectbgpath
+                                if fnm != :main && bgpath == ""
+                                    destroyimage!(bg.path)
+                                    bg.path = bgpath
+                                elseif isfile(bgpath)
+                                    destroyimage!(bg.path)
+                                    bg.path = bgpath
+                                    createimage(bgpath; showsize=CONF.Basic.windowsize)
+                                else
+                                    CImGui.SameLine()
+                                    CImGui.TextColored(MORESTYLE.Colors.ErrorText, mlstr("path does not exist!!!"))
+                                end
+                            end
+                            if bg.use
+                                @c CImGui.DragInt(mlstr("Rate"), &bg.rate, 1, 1, 120, "%d", CImGui.ImGuiSliderFlags_AlwaysClamp)
+                            end
+                            CImGui.PopID()
                         end
+                        CImGui.EndChild()
+                        CImGui.EndTabItem()
                     end
-                    if bg.use
-                        @c CImGui.DragInt(mlstr("Rate"), &bg.rate, 1, 1, 120, "%d", CImGui.ImGuiSliderFlags_AlwaysClamp)
-                    end
-                    CImGui.PopID()
+            if CImGui.BeginTabItem(stcstr(mlstr("Theme Wallpaper"), "###themewallpaper"))
+                CImGui.BeginChild("Theme Wallpaper")
+                # 编辑目标:StyleEditor 选中的主题(未选则当前默认主题);换目标时读取
+                # 主题 toml 的 [wallpaper] 参数(无则公式派生),预览永远由参数生成
+                target = selected_style == "" ? CONF.Style.default : selected_style
+                WALLDESIGNER.theme != target && derivewallpaperparams!(target)
+                CImGui.Text(stcstr(mlstr("Theme"), ": ", target))
+                # 参数快照变化即重新生成预览(320×180,毫秒级)
+                key = (copy(WALLDESIGNER.c1), copy(WALLDESIGNER.c2), copy(WALLDESIGNER.glowc),
+                    WALLDESIGNER.glows, WALLDESIGNER.glowr, copy(WALLDESIGNER.center))
+                if WALLDESIGNER.key != key
+                    img = theme_wallpaper_image(WALLPREVIEWW, WALLPREVIEWH, WALLDESIGNER.c1, WALLDESIGNER.c2;
+                        glow_center=(WALLDESIGNER.center[1], WALLDESIGNER.center[2]),
+                        glow_color=WALLDESIGNER.glowc, glow_strength=WALLDESIGNER.glows,
+                        glow_radius=WALLDESIGNER.glowr,
+                        winbg=ustyle.imguistyle.Colors.WindowBg)
+                    teximg = collect(transpose(img))
+                    WALLPREVIEW[] === nothing &&
+                        (WALLPREVIEW[] = CImGui.create_image_texture(WALLPREVIEWW, WALLPREVIEWH))
+                    CImGui.update_image_texture(WALLPREVIEW[], teximg, WALLPREVIEWW, WALLPREVIEWH)
+                    WALLDESIGNER.key = key
                 end
+                availw = CImGui.GetContentRegionAvail().x
+                CImGui.Image(WALLPREVIEW[], (availw, availw * WALLPREVIEWH / WALLPREVIEWW))
+                CImGui.ColorEdit4(stcstr(mlstr("gradient start"), "##wallc1"), WALLDESIGNER.c1)
+                CImGui.ColorEdit4(stcstr(mlstr("gradient end"), "##wallc2"), WALLDESIGNER.c2)
+                CImGui.ColorEdit4(stcstr(mlstr("glow color"), "##wallglowc"), WALLDESIGNER.glowc)
+                @c CImGui.DragFloat(
+                    mlstr("glow strength"), &WALLDESIGNER.glows,
+                    0.01, 0, 1, "%.2f", CImGui.ImGuiSliderFlags_AlwaysClamp
+                )
+                @c CImGui.DragFloat(
+                    mlstr("glow radius"), &WALLDESIGNER.glowr,
+                    0.01, 0.2, 1, "%.2f", CImGui.ImGuiSliderFlags_AlwaysClamp
+                )
+                CImGui.DragFloat2(mlstr("glow center"), WALLDESIGNER.center, 0.005, 0, 1, "%.2f")
+                CImGui.Button(mlstr("Reset")) && derivewallpaperparams!(target)
+                CImGui.SameLine()
+                CImGui.Button(mlstr("恢复主题壁纸")) && applytheme!(; applywallpaper=true)
+                CImGui.SameLine()
+                CImGui.Button(stcstr(MORESTYLE.Icons.SaveButton, " ", mlstr("Save"))) && savewallpaperpng!(target)
                 CImGui.EndChild()
+                CImGui.EndTabItem()
+            end
+            CImGui.EndTabBar()
+                end
                 CImGui.EndTabItem()
             end
             CImGui.EndTabBar()

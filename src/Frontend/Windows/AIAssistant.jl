@@ -130,12 +130,13 @@ let
     global function ShowAIAssistant(p_open::Ref{Bool})
         QInsControlAI.CHAT.busy && dorender()   # 流式期间申请渲染帧(帧率泵,同 Dashboard 动画)
         lock(QInsControlAI.CHATLOCK) do
-            QInsControlAI.CHAT.newtoken && (scrollbottom = true; QInsControlAI.CHAT.newtoken = false)
+            QInsControlAI.CHAT.newtoken && (scrollbottom=true; QInsControlAI.CHAT.newtoken=false)
         end
         CImGui.SetNextWindowSize((760, 680) .* CImGui.GetWindowDpiScale(), CImGui.ImGuiCond_Once)
         nm = stcstr(MORESTYLE.Icons.AIAssistant, " ", mlstr("AI Assistant"), "###AIAssistant")
         begun, own, popenarg = BeginNoClose(nm, p_open)
         if begun
+            SetWindowBgImage(CONF.BGImage.ai.path; rate=CONF.BGImage.ai.rate, use=CONF.BGImage.ai.use)
             if CImGui.BeginTabBar("##aitabs")
                 if CImGui.BeginTabItem(stcstr(ICONS.ICON_COMMENTS, " ", mlstr("Chat")))
                     rendertabchat()
@@ -146,7 +147,9 @@ let
                     CImGui.EndTabItem()
                 end
                 if CImGui.BeginTabItem(stcstr(MORESTYLE.Icons.Preferences, " ", mlstr("Settings")))
+                    CImGui.BeginChild("NoScorollTab")
                     rendertabsettings()
+                    CImGui.EndChild()
                     CImGui.EndTabItem()
                 end
                 CImGui.EndTabBar()
@@ -168,7 +171,7 @@ let
     global function RenderAIConfirm()
         if activeconfirm === nothing
             req = QInsControlAI.takedisplaysreq()
-            req === nothing || (activeconfirm = req; CImGui.OpenPopup("##aiconfirm"))
+            req === nothing || (activeconfirm=req; CImGui.OpenPopup("##aiconfirm"))
         end
         if activeconfirm !== nothing
             CImGui.SetNextWindowSize((560, 0) .* CImGui.GetWindowDpiScale(), CImGui.ImGuiCond_Appearing)
@@ -296,7 +299,7 @@ let
                 (isempty(QInsControlAI.CHAT.inflight) && isempty(QInsControlAI.CHAT.reasoning) && isempty(QInsControlAI.CHAT.toolsteps)) && CImGui.TextDisabled("…")
             end
         end
-        scrollbottom && (CImGui.SetScrollHereY(1); scrollbottom = false)
+        scrollbottom && (CImGui.SetScrollHereY(1); scrollbottom=false)
         CImGui.EndChild()
         # 输入区(Console 同款:自适应行高 + Ctrl+Enter 发送 + Up/Down 历史)
         #附件/chips 行常驻占一行(高度已在 reserveh 预留,与输入框高度分开计算)
@@ -315,7 +318,7 @@ let
         #SameLine 只在已有 chips 时调用:空行上调 SameLine 会把按钮挤到消息区右侧屏幕外
         isempty(pendingimgs) || CImGui.SameLine()
         (CImGui.SmallButton(stcstr(MORESTYLE.Icons.OpenFile, " ", mlstr("Attach Image")))) && Threads.@spawn begin
-            for f in pick_multi_file(filterlist = "png,jpg,jpeg")
+            for f in pick_multi_file(filterlist="png,jpg,jpeg")
                 enc = QInsControlAI.ai_encodefile(f)
                 enc === nothing || push!(QInsControlAI.AIATTACH[], enc)
             end
@@ -339,11 +342,11 @@ let
             CImGui.Button(stcstr(MORESTYLE.Icons.InterruptTask, " ", mlstr("Stop"))) && QInsControlAI.stopchat!()
         else
             send = CImGui.Button(stcstr(MORESTYLE.Icons.SendMsg, " ", mlstr("Send"))) ||
-                   (unsafe_load(CImGui.GetIO().KeyCtrl) && CImGui.IsKeyDown(CImGui.ImGuiKey_Enter))
+                (unsafe_load(CImGui.GetIO().KeyCtrl) && CImGui.IsKeyDown(CImGui.ImGuiKey_Enter))
             if send && (strip(inputbuf) != "" || !isempty(pendingimgs))
                 text = String(strip(inputbuf))
                 move!(inputhistory, historymax)
-                isempty(text) || (inputhistory[] = text; move!(inputhistory))
+                isempty(text) || (inputhistory[]=text; move!(inputhistory))
                 historymax = 0
                 inputbuf = ""
                 imgs = copy(pendingimgs)
@@ -367,7 +370,7 @@ let
         for (i, c) in enumerate(QInsControlAI.CHAT.conversations)
             CImGui.PushID(stcstr("##aiconv", i))
             CImGui.Selectable(stcstr(c.title, " (", length(c.messages), ")"), i == QInsControlAI.CHAT.current) &&
-                (QInsControlAI.CHAT.current = i; scrollbottom = true)
+                (QInsControlAI.CHAT.current=i; scrollbottom=true)
             CImGui.PopID()
         end
         return
@@ -386,7 +389,7 @@ let
                 nm = stcstr(mlstr("New Provider"), " ", k)
                 k += 1
             end
-            push!(conf.providers, QInsControlAI.AIProvider(name = nm))
+            push!(conf.providers, QInsControlAI.AIProvider(name=nm))
             provseli[] = length(conf.providers)
             modelsbufidx[] = 0   #触发模型列表缓冲重载
         end
@@ -396,6 +399,11 @@ let
             provseli[] = clamp(provseli[], 1, length(conf.providers))
             conf.default in (x.name for x in conf.providers) || (conf.default = conf.providers[1].name)
             modelsbufidx[] = 0   #触发模型列表缓冲重载
+        end
+        CImGui.SameLine()
+        if CImGui.Button(stcstr(MORESTYLE.Icons.SaveButton, " ", mlstr("Save")))
+            QInsControlAI.saveconf_ai()
+            @info "[$(Dates.now())]\n$(mlstr("AI configuration saved"))" path = QInsControlAI.aiconfpath()
         end
         isempty(conf.providers) && return
         pnames = String[p.name for p in conf.providers]
@@ -413,7 +421,7 @@ let
         @c ComboS("API", &p.apitype, ["openai", "anthropic"])
         @c InputTextRSZ(mlstr("Base URL"), &p.baseurl)
         #模型列表:逗号分隔编辑(聊天页下拉切换用);缓冲跟随选中的 provider 索引
-        modelsbufidx[] != provseli[] && (modelsbuf[] = join(p.models, ", "); modelsbufidx[] = provseli[])
+        modelsbufidx[] != provseli[] && (modelsbuf[]=join(p.models, ", "); modelsbufidx[]=provseli[])
         @c InputTextRSZ(stcstr(mlstr("Models"), " (,)"), &modelsbuf[])
         p.models = filter(!isempty, [strip(x) for x in split(modelsbuf[], ",")])
         CImGui.SameLine()
@@ -454,7 +462,7 @@ let
         CImGui.Separator()
         if !testbusy[]
             CImGui.Button(stcstr(MORESTYLE.Icons.ServerMonitor, " ", mlstr("Test"))) &&
-            testconnection!(teststatus, testbusy, p.name)   #测当前编辑的供应商,而非全局默认
+                testconnection!(teststatus, testbusy, p.name)   #测当前编辑的供应商,而非全局默认
             CImGui.SameLine()
         end
         CImGui.Text(stcstr(mlstr("Test Connection"), ": ", teststatus[]))
@@ -470,17 +478,17 @@ let
         @c CImGui.InputInt(stcstr(mlstr("Timeout"), " (s)"), &conf.timeout)
         @c CImGui.InputInt(mlstr("Max data sample"), &conf.maxdatasample)
         @c ComboS(mlstr("Default provider"), &conf.default, pnames)
-        CImGui.Separator()
-        CImGui.Button(stcstr(MORESTYLE.Icons.SaveButton, " ", mlstr("Save"))) && begin
-            QInsControlAI.saveconf_ai()
-            @info "[$(Dates.now())]\n$(mlstr("AI configuration saved"))" path = QInsControlAI.aiconfpath()
-        end
+        # CImGui.Separator()
+        # CImGui.Button(stcstr(MORESTYLE.Icons.SaveButton, " ", mlstr("Save"))) && begin
+        #     QInsControlAI.saveconf_ai()
+        #     @info "[$(Dates.now())]\n$(mlstr("AI configuration saved"))" path = QInsControlAI.aiconfpath()
+        # end
         return
     end
 
     # ============ 脚本/绘图预览确认模态 ============
     function renderscriptmodal()
-        wantpreview && (CImGui.OpenPopup(stcstr(mlstr("AI Result Preview"), "##aiscriptpreview")); wantpreview = false)
+        wantpreview && (CImGui.OpenPopup(stcstr(mlstr("AI Result Preview"), "##aiscriptpreview")); wantpreview=false)
         CImGui.SetNextWindowSize((680, 560) .* CImGui.GetWindowDpiScale(), CImGui.ImGuiCond_Appearing)
         sm = scriptmodal
         if CImGui.BeginPopupModal(

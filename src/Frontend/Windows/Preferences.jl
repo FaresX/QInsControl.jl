@@ -15,10 +15,11 @@ let
                 use=CONF.BGImage.preferences.use
             )
 
-            CImGui.Columns(2)
-            @cstatic firsttime::Bool = true begin
-                firsttime && (CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.2); firsttime=false)
-            end
+            CImGui.Columns(2, "Preferences", false)
+            # @cstatic firsttime::Bool = true begin
+            #     firsttime && (CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.2); firsttime=false)
+            # end
+            CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.2)
             CImGui.PushStyleColor(CImGui.ImGuiCol_ChildBg, MORESTYLE.Colors.ToolBarBg)
             CImGui.BeginChild("Toolbar")
             CImGui.PopStyleColor()

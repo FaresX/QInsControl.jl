@@ -92,6 +92,7 @@ end
     console::OptOneBGImage = OptOneBGImage()
     logger::OptOneBGImage = OptOneBGImage()
     preferences::OptOneBGImage = OptOneBGImage()
+    ai::OptOneBGImage = OptOneBGImage() #AI 助手窗口(壁纸槽位由 applytheme! 随主题填充)
 end
 
 @option mutable struct OptComAddr

@@ -100,7 +100,7 @@ let
 end
 
 let
-    firsttime::Bool = true
+    # firsttime::Bool = true
     selectedins::String = "VirtualInstr"
     selectedqt::String = ""
     deldialog::Bool = false
@@ -119,8 +119,9 @@ let
                 rate=CONF.BGImage.registration.rate,
                 use=CONF.BGImage.registration.use
             )
-            CImGui.Columns(2)
-            firsttime && (CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.25); firsttime = false)
+            CImGui.Columns(2, "InstrRegister", false)
+            # firsttime && (CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.25); firsttime = false)
+            CImGui.SetColumnOffset(1, CImGui.GetWindowWidth() * 0.25)
             CImGui.PushStyleColor(CImGui.ImGuiCol_ChildBg, MORESTYLE.Colors.ToolBarBg)
             CImGui.BeginChild("Toolbar")
             CImGui.PopStyleColor()

@@ -700,6 +700,18 @@ using Test
             ItemClick(MORESTYLE.Icons.About)
             ItemClick(string("//\$FOCUSED/", string(mlstr("Confirm"), "##ShowAbout")))
         end
+        @register_test(engine, "QInsControl", "Wallpaper Designer") do
+            #壁纸调参器函数级覆盖:派生(isthemedark Real 路径)+ 像素生成(纯 CPU)。
+            #纹理创建/更新不能在此调用:TestFunc 执行时 GL 上下文未绑定,glGenTextures 会崩
+            qic.derivewallpaperparams!("OceanBreeze")
+            qic.derivewallpaperparams!("MidnightLab")
+            img = qic.theme_wallpaper_image(64, 36, qic.WALLDESIGNER.c1, qic.WALLDESIGNER.c2;
+                glow_center=(qic.WALLDESIGNER.center[1], qic.WALLDESIGNER.center[2]),
+                glow_color=qic.WALLDESIGNER.glowc, glow_strength=qic.WALLDESIGNER.glows,
+                glow_radius=qic.WALLDESIGNER.glowr,
+                winbg=qic.STYLES["MidnightLab"].imguistyle.Colors.WindowBg)
+            @test size(img) == (36, 64)
+        end
         @register_test(engine, "QInsControl", "Debugger") do
             #     qic.debugger()
             #     SetRef("//Debugger")

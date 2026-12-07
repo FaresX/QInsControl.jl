@@ -403,7 +403,9 @@ end
 
 # —— 深度体系:表面按"高度"分层,同层内从主题 token 取色,token 缺省(alpha≤0)时从
 # WindowBg 自动派生(暗底逐级提亮、亮底逐级压白),旧主题无需更新即有正确层级 ——
-_rgba(c) = c isa CImGui.ImVec4 ? (c.x, c.y, c.z, c.w) : (c[1], c[2], c[3], c[4])
+# 3 元素(RGB,alpha 视为 1)与 4 元素(RGBA)向量皆可:壁纸派生等调用方传的是截断 RGB
+_rgba(c) = c isa CImGui.ImVec4 ? (c.x, c.y, c.z, c.w) :
+    length(c) >= 4 ? (c[1], c[2], c[3], c[4]) : (c[1], c[2], c[3], 1.0)
 liftcolor(c, f::Real) = begin
     r, g, b, a = _rgba(c)
     Float32[min(1.0, r + (1 - r) * f), min(1.0, g + (1 - g) * f), min(1.0, b + (1 - b) * f), a]
@@ -411,6 +413,11 @@ end
 darkencolor(c, f::Real) = begin
     r, g, b, a = _rgba(c)
     Float32[r*(1-f), g*(1-f), b*(1-f), a]
+end
+mixcolor(a, b, t::Real) = begin
+    ra, ga, ba, aa = _rgba(a)
+    rb, gb, bb, ab = _rgba(b)
+    Float32[ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t, aa]
 end
 
 function surfacestyle(level::Integer=1)
