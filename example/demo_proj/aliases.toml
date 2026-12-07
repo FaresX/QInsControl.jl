@@ -1,7 +1,7 @@
 formatversion = 2
 
 [[alias]]
-name = "Virtual"
 instrnm = "VirtualInstr"
-addr = "VIRTUAL::ADDRESS"
+name = "Virtual"
 alias = "Virtual"
+addr = "VIRTUAL::ADDRESS"
