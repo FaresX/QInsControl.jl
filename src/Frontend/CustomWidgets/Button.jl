@@ -190,13 +190,15 @@ function ColoredButton(
     dl = CImGui.GetWindowDrawList()
     CImGui.AddRectFilled(dl, rmin, rmax, base, rounding)
     e = 2f0 * CImGui.GetWindowDpiScale()
-    CImGui.PushClipRect(dl, (rmin.x, rmax.y - e), rmax)
+    # intersect=true:PushClipRect 默认(false)会"重置"裁剪框而非求交——按钮在滚动
+    # 子窗口里滚出顶部后,文字会以按钮矩形为裁剪继续绘制,浮到上方内容上(坑 36)
+    CImGui.PushClipRect(dl, (rmin.x, rmax.y - e), rmax, true)
     CImGui.AddRectFilled(dl, rmin, rmax, darkencolor(base, 0.16), rounding)
     CImGui.PopClipRect(dl)
     if !isempty(text)
         tx = (rmin.x + rmax.x - tsz.x) * 0.5f0
         ty = (rmin.y + rmax.y - tsz.y) * 0.5f0
-        CImGui.PushClipRect(dl, rmin, rmax)
+        CImGui.PushClipRect(dl, rmin, rmax, true)
         CImGui.AddText(dl, (tx, ty), CImGui.ColorConvertFloat4ToU32(coltxt), text)
         CImGui.PopClipRect(dl)
     end
@@ -388,7 +390,7 @@ function ColoredProgressBarRect(
             # 文字比条宽时左对齐(与 ImGui RenderTextClipped 行为一致),否则水平居中
             tx = tsz.x >= w ? rmin.x : (rmin.x + rmax[1] - tsz.x) * 0.5f0
             ty = (rmin.y + rmax[2] - tsz.y) * 0.5f0
-            CImGui.PushClipRect(draw_list, rmin, rmax)
+            CImGui.PushClipRect(draw_list, rmin, rmax, true)
             CImGui.AddText(draw_list, (tx, ty), CImGui.ColorConvertFloat4ToU32(coltxt), label)
             CImGui.PopClipRect(draw_list)
         end

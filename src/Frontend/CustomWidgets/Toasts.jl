@@ -66,7 +66,7 @@ let
                 CImGui.ImGuiWindowFlags_NoMove | CImGui.ImGuiWindowFlags_NoCollapse |
                 CImGui.ImGuiWindowFlags_NoSavedSettings | CImGui.ImGuiWindowFlags_NoFocusOnAppearing |
                 CImGui.ImGuiWindowFlags_NoNav | CImGui.ImGuiWindowFlags_NoDocking |
-                CImGui.ImGuiWindowFlags_NoScrollbar
+                CImGui.ImGuiWindowFlags_NoScrollbar | CImGui.ImGuiWindowFlags_NoInputs
         heights = Float32[]
         for (i, t) in enumerate(alive)
             age = nowt - t.t0

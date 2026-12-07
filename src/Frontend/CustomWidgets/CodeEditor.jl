@@ -812,6 +812,10 @@ function _handleitem!(ed, origin, lineheight)
     #点击编辑区外取消激活(滚动条等区域内点击除外)
     ed.active && CImGui.IsMouseClicked(0) && !CImGui.IsItemHovered() && !CImGui.IsWindowHovered() && (ed.active = false)
     ed.active || return changed
+    #编辑激活期间持续申请渲染帧:waitevents 空闲档(默认 4fps)只认悬停/按住控件,而本编辑器
+    #是 InvisibleButton + 自维护 ed.active(松开鼠标即脱离 ImGui 的 ActiveId),鼠标移开编辑区
+    #后 IsAnyItemActive/Hovered 均为假,打字反馈与光标闪烁掉到空闲帧率;让"正在编辑"本身驱动帧
+    dorender()
     changed = _handlekeys!(ed)
     CImGui.SetNextFrameWantCaptureKeyboard(true)
     _setimepos!(ed, origin, lineheight)
