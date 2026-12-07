@@ -39,8 +39,9 @@ function startlogger(dir)
     LOGGER[] = SimpleLogger(LOGIO)
     global_logger(LOGGER[])
     LOGGERTASK[] = errormonitor(
-        Threads.@spawn @trycatch mlstr("error in local logging task") while SYNCSTATES[IsLogging]
-            update_log(dir, SYNCSTATES)
+        Threads.@spawn while SYNCSTATES[IsLogging]
+            #捕获收进循环体:单次写盘失败不该永久终结日志任务
+            @trycatch mlstr("error in local logging task") update_log(dir, SYNCSTATES)
             sleep(1)
         end
     )
@@ -54,8 +55,8 @@ function startlogger(dir)
         LOGGER[] = SimpleLogger(LOGIO)
         global_logger(LOGGER[])
         LOGGERTASK[] = errormonitor(
-            Threads.@spawn @trycatch mlstr("error in remote logging task") while SYNCSTATES[IsLogging]
-                update_log(dir, SYNCSTATES)
+            Threads.@spawn while SYNCSTATES[IsLogging]
+                @trycatch mlstr("error in remote logging task") update_log(dir, SYNCSTATES)
                 sleep(1)
             end
         )
@@ -99,10 +100,13 @@ function update_log(dir, syncstates)
     isdir(logdir) || mkpath(logdir)
     logfile = joinpath(logdir, string(date, ".log"))
     if myid() == 1
-        msg = lock(lg -> (flush(LOGIO); String(take!(LOGIO))), LOGGER[].lock) #持日志锁取空缓冲,与并发日志写互斥
+        #持日志锁取空缓冲,与并发日志写互斥。闭包必须零参:SimpleLogger.lock 是裸
+        #ReentrantLock,Base.lock(f, ::AbstractLock) 只调 f();带参是 Lockable 的语义
+        #(lock(f, ::Lockable) 才把受保护值传给 f),照搬过来会每次 MethodError
+        msg = lock(() -> (flush(LOGIO); String(take!(LOGIO))), LOGGER[].lock)
         isempty(msg) || (open(file -> write(file, msg), logfile, "a+"); syncstates[IsNewLogging] = true)
     else
-        msg = lock(lg -> (flush(LOGIO); String(take!(LOGIO))), LOGGER[].lock)
+        msg = lock(() -> (flush(LOGIO); String(take!(LOGIO))), LOGGER[].lock)
         if !isempty(msg)
             open(logfile, "a+") do file
                 msgsp = split(msg, '\n')
