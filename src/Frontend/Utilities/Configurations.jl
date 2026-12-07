@@ -8,7 +8,7 @@
     hideimguititlebar::Bool = true
     lowestframerate::Cint = 4
     nthreads::Cint = 2
-    nthreads_2::Cint = 2
+    nthreads_2::Cint = 1
     windowsize::Vector{Cint} = [864, 486]
     openglversion::String = "4.6"
     encoding::String = "GBK"
@@ -124,13 +124,14 @@ end
     ComAddr::OptComAddr = OptComAddr()
     Style::OptStyle = OptStyle()
     U::OrderedDict{String,Vector} = OrderedDict(
+        "" => [""],
+        "1" => [u"1"],
         "T/min" => [u"T/minute"],
         "A" => [u"A", u"mA", u"μA", u"nA"],
         "T" => [u"T", u"mT", u"Gauss"],
         "dBm" => [u"dBm"],
         "°" => [u"°", u"rad"],
         "V" => [u"V", u"mV", u"μV", u"nV"],
-        "" => [""],
         "K" => [u"K", u"mK"],
         "s" => [u"s", u"minute", u"hr", u"d", u"ms", u"μs"],
         "Hz" => [u"Hz", u"kHz", u"MHz", u"GHz"],
