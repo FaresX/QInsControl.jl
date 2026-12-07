@@ -24,7 +24,7 @@ end
 
 @kwdef mutable struct OneInstrConf
     conf::BasicConf = BasicConf()
-    quantities::OrderedDict{String,QuantityConf} = Dict()
+    quantities::OrderedDict{String,QuantityConf} = OrderedDict{String,QuantityConf}() #默认值也走 convert,OrderedCollections 2.x 拒绝无序 Dict(空亦然),须直接构造
 end
 
 todict(cf::BasicConf) = Dict(string(fdnm) => getproperty(cf, fdnm) for fdnm in fieldnames(BasicConf))

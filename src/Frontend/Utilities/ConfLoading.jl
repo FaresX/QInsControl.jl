@@ -121,7 +121,9 @@ end
 
 function saveconf()
     svconf = deepcopy(CONF)
-    svconf.U = Dict(up.first => string.(up.second) for up in CONF.U)
+    #U 字段是 OrderedDict 类型,赋值触发 convert:OrderedCollections 2.x(1.13 解析到)拒绝无序
+    #Dict(空亦然),须直接构造(构造函数不受限)
+    svconf.U = OrderedDict{String,Vector}(up.first => string.(up.second) for up in CONF.U)
     @trycatch mlstr("saving configurations failed!!!") to_toml(joinpath(ENV["QInsControlAssets"], "Necessity/conf.toml"), svconf)
 end
 

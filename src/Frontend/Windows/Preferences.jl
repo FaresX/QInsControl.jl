@@ -58,7 +58,8 @@ let
                 (Cfloat(-1), 2CImGui.GetFrameHeight())
             )
                 svconf = deepcopy(CONF)
-                svconf.U = Dict(up.first => string.(up.second) for up in CONF.U)
+                #OrderedDict 字段赋值走 convert(OrderedCollections 2.x 拒绝无序 Dict),直接构造
+                svconf.U = OrderedDict{String,Vector}(up.first => string.(up.second) for up in CONF.U)
                 @trycatch mlstr("saving configurations failed!!!") begin
                     to_toml(joinpath(ENV["QInsControlAssets"], "Necessity/conf.toml"), svconf)
                     !isinteractive() && open(joinpath(ENV["QInsControlAssets"], "Necessity/threads.cmd"), "w") do file

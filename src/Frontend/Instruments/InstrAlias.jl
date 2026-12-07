@@ -3,7 +3,9 @@
     instrnm::String = mlstr("Instrument")
     addr::String = mlstr("Address")
 end
-global INSTRALIASLIST::OrderedDict{String,InstrAlias} = Dict(
+#OrderedCollections 2.x(1.13 环境解析到)禁止 convert 无序 Dict → OrderedDict(空 Dict 也拒),
+#带类型声明的赋值会走 convert 而炸;必须以 pairs 直接构造(构造函数不受限)
+global INSTRALIASLIST::OrderedDict{String,InstrAlias} = OrderedDict{String,InstrAlias}(
     "Virtual" => InstrAlias(alias="Virtual", instrnm="VirtualInstr", addr="VIRTUAL::ADDRESS")
 )
 let
