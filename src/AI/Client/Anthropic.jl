@@ -137,7 +137,7 @@ function anthropic_chat!(
             end
         end
     else
-        resp = HTTP.request("POST", url, headers, body; request_timeout=Float64(timeout), connect_timeout=15, retry=false)
+        resp = HTTP.request("POST", url, headers, body; readtimeout=max(1, round(Int, timeout)), connect_timeout=15, retry=false)
         obj = JSON.parse(String(resp.body))
         haskey(obj, "error") && error(get(obj["error"], "message", "unknown provider error"))
         for (i, blk) in enumerate(get(obj, "content", Any[]))

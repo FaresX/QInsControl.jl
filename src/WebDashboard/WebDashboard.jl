@@ -40,7 +40,7 @@ function startwebdashboard!(; port=Cint(CONF.WebDashboard.port), bind="127.0.0.1
     WD_BIND[] = String(bind)
     local server, wsserver
     try
-        server = HTTP.serve!(handle_web, bind, Int(port))
+        server = HTTP.serve!(handle_web, bind, Int(port)) #1.10 同样是非阻塞返回 Server
     catch e
         @error "[$(now())]\n$(mlstr("web dashboard failed to start"))" exception = e
         return ""
@@ -418,6 +418,7 @@ function wd_static(path::AbstractString)
 end
 
 function handle_web(req::HTTP.Request)
+    #HTTP 1.10 的 serve!/serve(Handlers 层)与 2.x 同形:handler 收 Request、返回 Response
     try
         target = String(req.target)
         qidx = findfirst('?', target)

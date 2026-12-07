@@ -985,7 +985,7 @@ Downloads(libcurl,走 schannel/openssl,实测可过同一网络)。两者都不�
 function _fetchhtml(u::AbstractString, timeout::Real)
     if !_PREFERCURL[]
         try
-            resp = HTTP.get(u; headers = _WEB_UA, request_timeout = timeout, retry = false, redirect = false)
+            resp = HTTP.get(u; headers = _WEB_UA, readtimeout = max(1, round(Int, timeout)), retry = false, redirect = false)
             return String(resp.body)
         catch
             _PREFERCURL[] = true   #本进程记住:这台机器/这条网络走 libcurl
@@ -1108,7 +1108,7 @@ function ai_fetch_url(url::AbstractString)
     if !_PREFERCURL[]
         try
             #redirect=false:禁止跟随重定向——SSRF 检查只做在初始 host 上,302 跳内网是经典绕过
-            resp = HTTP.get(u; request_timeout=20, retry=false, redirect=false, headers=_WEB_UA)
+            resp = HTTP.get(u; readtimeout=20, retry=false, redirect=false, headers=_WEB_UA)
             300 <= resp.status < 400 &&
                 return "request was redirected to $(get(Dict(resp.headers), "Location", "?")) (redirects are not followed)"
             ctype = lowercase(get(Dict(resp.headers), "Content-Type", ""))
@@ -1313,7 +1313,7 @@ function ai_fetch_models(name::AbstractString)
               ["x-api-key" => resolvekey(p), "anthropic-version" => "2023-06-01"] :
               ["Authorization" => "Bearer $(resolvekey(p))"]
     try
-        resp = HTTP.get(url; headers, request_timeout = 15, retry = false, redirect = false)
+        resp = HTTP.get(url; headers, readtimeout = 15, retry = false, redirect = false)
         obj = JSON.parse(String(resp.body))
         data = get(obj, "data", nothing)
         data isa AbstractVector || return "unexpected response (no data array): " * first(String(resp.body), 120)

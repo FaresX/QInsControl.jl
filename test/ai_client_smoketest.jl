@@ -250,9 +250,9 @@ try
 
     #回归:fetch_url 的 SSRF 检查只做在初始 host 上——必须禁止跟随重定向,否则 302 跳内网即绕过
     @testset "重定向不跟随 (redirect=false)" begin
-        r = HTTP.get("http://127.0.0.1:18923/redir"; redirect=false, retry=false, request_timeout=5)
+        r = HTTP.get("http://127.0.0.1:18923/redir"; redirect=false, retry=false, readtimeout=5)
         @test r.status == 302
-        r2 = HTTP.get("http://127.0.0.1:18923/redir"; retry=false, request_timeout=5)   #对照:默认仍跟随
+        r2 = HTTP.get("http://127.0.0.1:18923/redir"; retry=false, readtimeout=5)   #对照:默认仍跟随
         @test r2.status == 200 && String(r2.body) == "SECRET-PAGE"
     end
 
@@ -261,7 +261,7 @@ try
         err = try
             HTTP.get(
                 "http://127.0.0.1:18923/err401", ["Authorization" => "Bearer sk-TESTSECRET"];
-                retry=false, request_timeout=5
+                retry=false, readtimeout=5
             )
             nothing
         catch e
@@ -272,7 +272,7 @@ try
         @test occursin("401", txt) && occursin("Invalid API key provided", txt)
         @test !occursin("sk-TESTSECRET", txt)   #报错文本不含请求头(密钥不泄漏)
         err2 = try
-            HTTP.get("http://127.0.0.1:18923/errplain"; retry=false, request_timeout=5)
+            HTTP.get("http://127.0.0.1:18923/errplain"; retry=false, readtimeout=5)
             nothing
         catch e
             e

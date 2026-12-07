@@ -149,47 +149,48 @@ function friendlyaierror(e)
 end
 
 function sse_request(f::Function, url, headers, body, timeout, stop, status)
-    err = Ref{Any}(nothing)
-    #请求放在子任务里跑:阻塞读期间无法轮询 stop(思考型模型长时间不出首帧),
-    #收到停止就关底层 socket 掐断阻塞读,流结束/已掐断时再关一次也无害。
+    #HTTP 1.x 形态:response_stream 让 HTTP 自己处理 chunked/CL 解码与响应边界,
+    #我们只逐行读 BufferStream——1.x 直接 eachline(Stream) 是裸 socket 读,不感知
+    #响应结束,读完会撞 EOF 抛 RequestError(实测)。
+    #SSE 的 data: 事件多行 data 合并语义与流式协议一致。
+    #请求放在子任务里跑:阻塞读期间无法轮询 stop(思考型模型长时间不出首帧);
+    #停止时 close(BufferStream) 掐断读循环,request 任务随后自然结束。
     #不能用 schedule(InterruptException) 强断:轮询判定与任务结束存在竞态,若任务恰已进入
     #收尾钩子(task_done_hook),异常会投递进无人处理的位置,Julia 以 "no exception handler"
     #直接强退整个进程(实测:停止时机撞上流自然结束即触发)
-    sock = Ref{Any}(nothing)
+    err = Ref{Any}(nothing)
+    buf = Base.BufferStream()
     t = errormonitor(Threads.@spawn begin
         try
-            HTTP.open("POST", url, headers; request_timeout=Float64(timeout), connect_timeout=15, retry=false) do io
-                sock[] = io #存 Stream 本身:close(io)(Base.close,HTTP≥2 已扩展)会丢弃未读并关闭连接,掐断阻塞读
-                write(io, Vector{UInt8}(body))
-                dataline = ""
-                for line in eachline(io)
-                    stop() && (status[] = :aborted; return)
-                    line = rstrip(line, '\r')
-                    if startswith(line, "data:")
-                        dataline *= String(line[6:end])
-                    elseif line == "" && dataline != ""
-                        payload = String(strip(dataline))
-                        dataline = ""
-                        f(payload)
-                    end
-                end
-                dataline == "" || f(String(strip(dataline)))
-            end
+            HTTP.request("POST", url, headers, body;
+                response_stream = buf,
+                readtimeout = max(1, round(Int, timeout)), connect_timeout = 15,
+                retry = false, status_exception = true)
         catch e
             status[] == :aborted || (err[] = e)
+        finally
+            close(buf) #读端据此收到干净的 EOF
         end
     end)
-    while !istaskdone(t)
-        if stop() && status[] != :aborted
-            status[] = :aborted
-            s = sock[]
-            s === nothing || try
-                close(s)
-            catch
+    dataline = ""
+    try
+        for line in eachline(buf)
+            stop() && (status[] = :aborted; break)
+            line = rstrip(line, '\r')
+            if startswith(line, "data:")
+                dataline *= line[6:end]
+            elseif line == "" && dataline != ""
+                payload = String(strip(dataline))
+                dataline = ""
+                f(payload)
             end
         end
-        istaskdone(t) || sleep(0.05)
+        dataline == "" || f(String(strip(dataline)))
+    catch e
+        #读侧异常(如停止时管道写端报错):仅在无任务侧错误时记它,aborted 交给上层判定
+        status[] == :aborted || (err[] = err[] === nothing ? e : err[])
     end
+    wait(t)
     err[] === nothing || throw(err[]) #不能用 rethrow:此处不在 catch 作用域,1.12 会抛 "rethrow not allowed" 掩盖真错误
     return nothing
 end

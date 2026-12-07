@@ -286,7 +286,7 @@ begin
         r = HTTPj.post("http://127.0.0.1:18986/mcp",
             ["Content-Type" => "application/json", "Accept" => "application/json"],
             """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_status","arguments":{}}}""";
-            retry = false, request_timeout = 10)
+            retry = false, readtimeout = 10)
         occursin("DAQ running", String(r.body)) ||
             error("MCP HTTP route failed: " * first(String(r.body), 100))
         println("[ok] MCP HTTP route end-to-end (POST /mcp tools/call)")
