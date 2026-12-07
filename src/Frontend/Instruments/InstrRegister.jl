@@ -70,6 +70,7 @@ let
         CImGui.SameLine()
         CImGui.Text(mlstr("optional values"))
         @c ComboS(mlstr("variable type"), &qtcf.type, ["sweep", "set", "read"])
+        @c ComboS(mlstr("data type"), &qtcf.datatype, DATATYPENAMES)
         CImGui.PushItemWidth((CImGui.CalcItemWidth() - unsafe_load(IMGUISTYLE.ItemSpacing.x)) / 2)
         @c InputTextRSZ(mlstr("##separator"), &qtcf.separator, ImGuiInputTextFlags_AllowTabInput)
         CImGui.SameLine()

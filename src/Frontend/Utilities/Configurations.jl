@@ -30,7 +30,6 @@ end
 end
 
 @option mutable struct OptDAQ
-    savetype::String = "String"
     logall::Bool = false
     equalstep::Bool = true
     highspeeddatatransfer::Bool = false

@@ -116,7 +116,7 @@ let
         end
         if CImGui.BeginPopupContextItem()
             if CImGui.MenuItem(stcstr(MORESTYLE.Icons.DataFormatter, " ", mlstr("Export")))
-                data = @trypasse load(path, "data") Dict()
+                data = loadstringified(path) #数值列先转成字符串列,exportdata 只认字符串
                 isempty(data) || exportdata(data)
             end
             CImGui.MenuItem(stcstr(MORESTYLE.Icons.Delete, " ", mlstr("Delete"))) && (deldialog = true)

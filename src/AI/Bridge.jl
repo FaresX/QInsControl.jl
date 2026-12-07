@@ -916,6 +916,8 @@ function ai_validate_conftoml(text::AbstractString)
         t = string(get(v, "type", "set"))
         t in ("read", "set", "sweep") || return "quantity [$k]: type must be \"read\", \"set\" or \"sweep\""
         get(v, "cmdheader", "") isa AbstractString || return "quantity [$k]: cmdheader must be a string"
+        get(v, "datatype", "Float64") in qc.DATATYPENAMES ||
+            return "quantity [$k]: datatype must be one of " * join(qc.DATATYPENAMES, ", ")
         nq += 1
     end
     nq == 0 && return "no quantity tables defined (every quantity is a [name] table)"

@@ -321,9 +321,17 @@ outside the GUI. The top-level entries are
 | `valid`            | whether the task finished normally (`true` / `false`)                 |
 | other entries      | instrument states and actions logged before / during / after the run, the task script, `@saveblock`-saved variables |
 
-By default readings are stored as strings exactly as received from the instrument; changing
-**Data Type** in the DAQ preferences parses them into numbers (e.g. `Float64`) at save time —
-unparseable values keep their string form. Reading the data column in plain Julia is simply
+The on-disk type of each data column is declared per quantity in the instrument registration
+(**stored data type**, default `Float64`). A float column is stored as numbers; a reading that fails
+to parse (an empty reply after a failed read, an over-range flag, an error text) is stored as `NaN`
+and its raw text is kept in the optional `errdata` entry — the Data Viewer and the CSV export show
+that raw text in place. A float column in which nothing parses is stored as strings. A multi-field
+quantity (one with a separator) is split by its separator and stored as a `numread × N` matrix, one row
+per field. An `Int64` column (mode codes and other integer-valued quantities) is stored as integers only
+when every value parses as an integer, otherwise as strings. Columns that
+belong to no registered quantity (raw query/read blocks, `@saveblock` variables, sweep markers) are
+stored as `Float64` when every value parses and as strings otherwise. Reading the data column in
+plain Julia is simply
 
 ```julia
 using JLD2
@@ -384,8 +392,8 @@ assets):
   encoding, external text editor and the UI language (English / 中文).
 - **Communication** — path of the NI-VISA library and per-instrument communication attributes.
 - **Data Viewer** — how many rows are previewed.
-- **DAQ** — data save type (string or numeric), autosave interval, file splitting size, buffer and
-  channel sizes, history length and instrument retry counts.
+- **DAQ** — autosave interval, file splitting size, buffer and channel sizes, history length and
+  instrument retry counts.
 - **Instrument buffers** — auto-refresh behaviour, help tooltips and column layout of the
   instrument control windows.
 - **Server** — QIC port, maximal clients and buffer size.

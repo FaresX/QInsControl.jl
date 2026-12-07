@@ -77,6 +77,14 @@ configurations and driver functions.
 
 **variable type** : It has three options sweep, set and read. Different type has different behavior.
 
+**stored data type** : the on-disk type of this quantity's data column: `Float64` (default), `Int64`, `Float32`,
+`Float16` or `String`. Choose `String` when the value is text (status words, dates and times, mixed
+multi-field replies), and `Int64` for integer-valued quantities such as mode codes. For the float types a
+reading that fails to parse is stored as `NaN` and its raw text is kept alongside in the file; an `Int64`
+column is stored as integers only when every value parses as an integer, otherwise as strings. A multi-field
+quantity (one with a **separator**) whose fields
+all parse is stored as one row per field.
+
 **separator** : when one read returns several values, a separator string (e.g. `,`) can be defined
 here together with the number of values per read; leave it empty for single-value reads.
 

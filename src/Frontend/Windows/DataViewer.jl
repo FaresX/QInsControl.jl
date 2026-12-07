@@ -160,9 +160,17 @@ let
             CImGui.PopStyleColor()
             if CImGui.BeginTabItem(mlstr("Information"))
                 if haskey(dtviewer.data, "info")
-                    for (key, info) in dtviewer.data["info"]
-                        SeparatorTextColored(MORESTYLE.Colors.HighlightText, key)
-                        CImGui.Text(string(info))
+                    # 旧 Julia 版本写入的 info(OrderedDict)在新版本下经 JLD2 重建为
+                    # ReconstructedMutable(内部字段布局已变)无法迭代;info 仅用于
+                    # 版本展示,不可迭代时跳过
+                    info = dtviewer.data["info"]
+                    if info isa AbstractDict
+                        for (key, info) in info
+                            SeparatorTextColored(MORESTYLE.Colors.HighlightText, key)
+                            CImGui.Text(string(info))
+                        end
+                    else
+                        CImGui.Text(mlstr("no available information!"))
                     end
                 else
                     CImGui.Text(mlstr("no available information!"))
@@ -190,6 +198,51 @@ let
     end
 end
 
+#数值转文本:旧版 Julia(1.10)给 Float16/Float32 加类型后缀("1.5f0"),转出的文本无法再解析;
+#先升到 Float64 再转,保证在各版本 Julia 下都是干净的数字文本(1.13 实测本就干净,此处为跨版本防御)
+valtostr(x::Float16) = string(Float64(x))
+valtostr(x) = string(x)
+
+#矩阵列(多字段读数)按驱动声明的分隔符拼回一行文本,查不到驱动时用逗号
+_colsep(key) = (sep = qtstorage(key)[2]; sep == "" ? "," : sep)
+_coltext(key, val::AbstractMatrix{<:Real}) =
+    String[join((valtostr(val[k, i]) for k in 1:size(val, 1)), _colsep(key)) for i in 1:size(val, 2)]
+_coltext(key, val) = String[valtostr(x) for x in val]
+
+"文件里的数据列转成字符串列(表格、绘图、导出只认字符串)。`errs` 是落盘时另存的失败读数原文
+(列名 => 位置 => 原文),在对应位置还原,所以看到的就是仪器当初返回的文本"
+function stringifycols(cols::AbstractDict, errs=nothing)
+    data = cols isa Dict{String,Vector{String}} ? cols :
+           Dict{String,Vector{String}}(String(key) => _coltext(key, val) for (key, val) in cols)
+    if errs isa AbstractDict
+        for (key, pos) in errs
+            col = get(data, key, nothing)
+            col isa Vector{String} || continue
+            for (i, raw) in pos
+                idx = Int(i)
+                1 <= idx <= length(col) || continue
+                col[idx] = String(raw)
+            end
+        end
+    end
+    return data
+end
+
+"就地归一化整个文件字典:data 各列转为字符串列并还原失败读数原文;errdata 随后移除,再保存时按需重建"
+function normalizefiledata!(filedict::AbstractDict)
+    haskey(filedict, "data") || return filedict
+    filedict["data"] = stringifycols(filedict["data"], get(filedict, "errdata", nothing))
+    pop!(filedict, "errdata", nothing)
+    return filedict
+end
+
+"只读出文件的 data 并还原失败读数原文,得到字符串列:供不经过查看器的导出与合并使用。
+宏调用必须带括号:裸的 `@trypasse load(...) Dict(), ...` 会把后面的逗号参数一并吞掉"
+loadstringified(path) = stringifycols(
+    @trypasse(load(path, "data"), Dict()),
+    @trypass(load(path, "errdata"), nothing)
+)
+
 function loaddtviewer!(dtviewer::DataViewer, path, id)
     data = if split(basename(path), '.')[end] in ["qdt", "daq", "cfg"]
         dataload = @trypasse load(path) nothing
@@ -210,9 +263,7 @@ function loaddtviewer!(dtviewer::DataViewer, path, id)
 end
 function loaddtviewer!(dtviewer::DataViewer, data::Dict, id)
     dtviewer.data = data
-    if haskey(dtviewer.data, "data") && !(dtviewer.data["data"] isa Dict{String,Vector{String}})
-        dtviewer.data["data"] = Dict(key => string.(val) for (key, val) in dtviewer.data["data"])
-    end
+    normalizefiledata!(dtviewer.data)
     if haskey(dtviewer.data, "daqdataplots")
         dtviewer.dtps = dtviewer.data["daqdataplots"]
         for (i, dtp) in enumerate(dtviewer.dtps)
@@ -273,19 +324,12 @@ function saveqdt(dtviewer::DataViewer, path)
             for key in keys(dtviewer.data)
                 key == "info" && continue
                 key == "formatversion" && continue #加载时整表读入的版本号,开头已统一写入,重复写会抛 already present
+                key == "errdata" && continue #失败读数原文随 data 一并重新生成,不沿用文件里的旧值
                 key == "daqdataplots" && (file[key] = deepcopy(dtviewer.dtps); continue)
                 if key == "data"
-                    savetype = eval(Symbol(CONF.DAQ.savetype))
-                    if savetype == String
-                        file["data"] = dtviewer.data["data"]
-                    else
-                        datafloat = Dict()
-                        for (key, val) in dtviewer.data["data"]
-                            dataparsed = tryparse.(savetype, val)
-                            datafloat[key] = true in isnothing.(dataparsed) ? val : dataparsed
-                        end
-                        file["data"] = datafloat
-                    end
+                    data, errdata = convertdatabuf(dtviewer.data["data"])
+                    file["data"] = data
+                    isempty(errdata) || (file["errdata"] = errdata)
                     continue
                 end
                 file[key] = dtviewer.data[key]

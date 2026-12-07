@@ -421,6 +421,183 @@ using Test
         @test istaskdone(cpu.processtask[]) && !istaskfailed(cpu.processtask[])
     end
 
+    @testset "DataStorage" begin
+        #注册假仪器声明(不走 loadconf,避免写用户配置):datatype 决定每列落盘类型
+        qcf(str, stype) = qic.QuantityConf(alias=str, type="read", datatype=stype)
+        qic.INSTRCONF["TestIns"] = qic.OneInstrConf(
+            quantities=OrderedDict{String,qic.QuantityConf}(
+                "I" => qcf("I", "Float64"), "S" => qcf("S", "String"),
+                "T" => qcf("T", "Float64"), "F" => qcf("F", "Float32"),
+                "H" => qcf("H", "Float16"),
+                "M" => qic.QuantityConf(alias="M", type="read", datatype="Float64", separator=",", numread=3),
+                "N" => qcf("N", "Int64"),
+                "MN" => qic.QuantityConf(alias="MN", type="read", datatype="Int64", separator=",", numread=2)
+            )
+        )
+        #key 解析与类型查询
+        ck = qic.parsecolkey("mark/TestIns/I/TestAddr")
+        @test ck !== nothing && ck.instrnm == "TestIns" && ck.qtnm == "I" && ck.addr == "TestAddr" && ck.idx == 0
+        ck = qic.parsecolkey("m/TestIns/I[3]/A")
+        @test ck !== nothing && ck.qtnm == "I" && ck.idx == 3
+        @test qic.parsecolkey("mark/TestIns/A") === nothing          #3 段 key(查询/读数块)无量名
+        @test qic.parsecolkey("junk") === nothing
+        @test qic.qtdatatype("mark/TestIns/I/TestAddr") === Float64
+        @test qic.qtdatatype("mark/TestIns/S/TestAddr") === String
+        @test qic.qtdatatype("mark/TestIns/I[3]/A") === Float64
+        @test qic.qtdatatype("mark/NoSuchIns/I/A") === nothing       #未知仪器
+        @test qic.qtdatatype("myvar") === nothing                    #@saveblock 类 key
+
+        #落盘转换各规则
+        src = Dict{String,Vector{String}}(
+            "mark/TestIns/S/A" => ["OK", "HOLD"],                       #声明 String:原样
+            "mark/TestIns/I/A" => ["1.5", "2.5", "3.5"],                #全成功:纯 Float64
+            "mark/TestIns/F/A" => ["1.25", "2.5"],                      #Float32 列
+            "mark/TestIns/T/A" => ["13:34:56.789", "13:34:57.000"],     #声明浮点但整列无一可解析:回退字符串
+            "mark/TestIns/I/B" => ["1.5", "", "OVLOAD"],                #部分失败:NaN + 原文
+            "myvar" => ["1", "2"],                                      #未声明,全可解析:Float64
+            "Marked list" => ["x", "y"]                                 #未声明,含文本:String
+        )
+        data, errs = qic.convertdatabuf(src)
+        @test data["mark/TestIns/S/A"] isa Vector{String} && data["mark/TestIns/S/A"] == ["OK", "HOLD"]
+        @test data["mark/TestIns/I/A"] == [1.5, 2.5, 3.5]
+        @test data["mark/TestIns/F/A"] isa Vector{Float32} && data["mark/TestIns/F/A"] == Float32[1.25, 2.5]
+        @test data["mark/TestIns/T/A"] isa Vector{String}
+        @test data["mark/TestIns/I/B"] isa Vector{Float64} && isnan(data["mark/TestIns/I/B"][2])
+        @test errs["mark/TestIns/I/B"] == Dict(2 => "", 3 => "OVLOAD")  #失败读数原文另存
+        @test data["myvar"] == [1.0, 2.0]
+        @test data["Marked list"] == ["x", "y"]
+        @test !haskey(data, "errdata") #errdata 由保存方单独写,不混在 data 里
+
+        #影子复用:采集保存时把数据泵入库时解析好的 Float64 结果传进来,结果须与重新解析完全一致。
+        #影子按 process_databufrc 的同一表达式构造
+        mkshadow(s) = Dict{String,Vector{Float64}}(k => Float64[isnothing(x) ? NaN : x for x in tryparse.(Float64, v)] for (k, v) in s)
+        sd, se = qic.convertdatabuf(src; shadow=mkshadow(src))
+        @test isequal(sd, data) && isequal(se, errs)
+        #原文本身就是 "NaN" 的行影子也是 NaN,但那是有效读数,只有解析失败的行才进 errdata
+        srcnan = Dict{String,Vector{String}}("mark/TestIns/I/C" => ["NaN", "1", ""], "myvar" => ["1", "x"])
+        sd, se = qic.convertdatabuf(srcnan; shadow=mkshadow(srcnan))
+        rd, re = qic.convertdatabuf(srcnan)
+        @test isequal(sd, rd) && isequal(se, re)
+        @test collect(keys(se["mark/TestIns/I/C"])) == [3]
+        @test isequal(sd["mark/TestIns/I/C"], [NaN, 1.0, NaN])
+        #影子长度与数据不符时回退到重新解析
+        sd, se = qic.convertdatabuf(srcnan; shadow=Dict("mark/TestIns/I/C" => Float64[NaN, 1.0]))
+        @test isequal(sd, rd) && isequal(se, re)
+
+        #多字段读数(驱动量带分隔符):按分隔符拆成 字段数×行数 的矩阵,规则与单字段对称
+        @test qic.qtstorage("mark/TestIns/M/A") == (Float64, ",", 3)
+        @test qic.qtstorage("mark/TestIns/M[2]/A") == (Float64, "", 1) #带下标的列已是单字段,不再拆
+        md, merrs = qic.convertdatabuf(Dict{String,Vector{String}}(
+            "mark/TestIns/M/A" => ["1,2,3", "4,5,6"],          #全部有效:矩阵
+            "mark/TestIns/M/B" => ["1,2,3", "", "7,8,9"],      #空串拆不出 3 个字段:NaN 行 + 原文
+            "mark/TestIns/M/C" => ["1,2,true", "4,5,false"],   #含非数值字段:整列字符串
+            "mark/TestIns/M/D" => ["1,2", "3,4"],              #字段数与驱动声明不符:整列字符串
+            "mark/TestIns/M[2]/A" => ["2", "5"]                #带下标:单字段路径
+        ))
+        m = md["mark/TestIns/M/A"]
+        @test m isa Matrix{Float64} && size(m) == (3, 2) && m == [1 4; 2 5; 3 6]
+        m = md["mark/TestIns/M/B"]
+        @test m isa Matrix{Float64} && m[:, 1] == [1, 2, 3] && all(isnan, m[:, 2]) && m[:, 3] == [7, 8, 9]
+        @test merrs["mark/TestIns/M/B"] == Dict(2 => "")
+        @test md["mark/TestIns/M/C"] isa Vector{String}
+        @test md["mark/TestIns/M/D"] isa Vector{String}
+        @test md["mark/TestIns/M[2]/A"] == [2.0, 5.0]
+        #往返:矩阵按分隔符拼回一行文本,再转换得到同一矩阵
+        qdtm = joinpath(mktempdir(), "multi.qdt")
+        qic.JLD2.jldsave(qdtm; formatversion=1, data=md, errdata=merrs)
+        dvm = qic.DataViewer()
+        qic.loaddtviewer!(dvm, qic.JLD2.load(qdtm), "m")
+        @test dvm.data["data"]["mark/TestIns/M/A"] == ["1.0,2.0,3.0", "4.0,5.0,6.0"]
+        @test dvm.data["data"]["mark/TestIns/M/B"][2] == ""
+        md2, merrs2 = qic.convertdatabuf(dvm.data["data"])
+        @test isequal(md2, md) && isequal(merrs2, merrs)
+        @test Set(split(qic.wd_coltypes(md), " · ")) == Set(["Float64 矩阵 × 2", "Float64 × 1", "String × 2"])
+
+        #整数列(模式码等):没有 NaN 可填,全部可解析才存成整数,否则整列字符串
+        nd, nerrs = qic.convertdatabuf(Dict{String,Vector{String}}(
+            "mark/TestIns/N/A" => ["0", "1", "+2"],        #全部可解析:整数列
+            "mark/TestIns/N/B" => ["0", "", "2"],          #有无效行:整列字符串
+            "mark/TestIns/N/C" => ["1.5", "2"],            #非整数:整列字符串
+            "mark/TestIns/MN/A" => ["1,2", "3,4"],         #多字段整数:矩阵
+            "mark/TestIns/MN/B" => ["1,2", "x,y"]          #多字段含无效行:整列字符串
+        ))
+        @test nd["mark/TestIns/N/A"] isa Vector{Int64} && nd["mark/TestIns/N/A"] == [0, 1, 2]
+        @test nd["mark/TestIns/N/B"] isa Vector{String}
+        @test nd["mark/TestIns/N/C"] isa Vector{String}
+        @test nd["mark/TestIns/MN/A"] isa Matrix{Int64} && nd["mark/TestIns/MN/A"] == [1 3; 2 4]
+        @test nd["mark/TestIns/MN/B"] isa Vector{String}
+        @test isempty(nerrs)
+        #往返:整数转出的文本不带小数点,再转换仍是整数列
+        qdtn = joinpath(mktempdir(), "int.qdt")
+        qic.JLD2.jldsave(qdtn; formatversion=1, data=Dict(
+            "mark/TestIns/N/A" => nd["mark/TestIns/N/A"], "mark/TestIns/MN/A" => nd["mark/TestIns/MN/A"]
+        ))
+        dvn = qic.DataViewer()
+        qic.loaddtviewer!(dvn, qic.JLD2.load(qdtn), "n")
+        @test dvn.data["data"]["mark/TestIns/N/A"] == ["0", "1", "2"]
+        @test dvn.data["data"]["mark/TestIns/MN/A"] == ["1,2", "3,4"]
+        nd2, _ = qic.convertdatabuf(dvn.data["data"])
+        @test nd2["mark/TestIns/N/A"] isa Vector{Int64} && nd2["mark/TestIns/MN/A"] isa Matrix{Int64}
+        @test Set(split(qic.wd_coltypes(nd), " · ")) == Set(["String × 3", "Int64 × 1", "Int64 矩阵 × 1"])
+        #AI 写驱动时的校验:接受 Int64,拒绝未支持的整数位宽
+        drvtoml = "[conf]\nidn = \"X\"\ncmdtype = \"scpi\"\n[mode]\ncmdheader = \"MODE?\"\ntype = \"read\"\ndatatype = \"Int64\"\n"
+        @test qic.QInsControlAI.ai_validate_conftoml(drvtoml) == ""
+        @test occursin("datatype", qic.QInsControlAI.ai_validate_conftoml(replace(drvtoml, "\"Int64\"" => "\"Int32\"")))
+
+        #Float16 列转文本后可再解析(string 的干净文本是往返的前提)
+        @test qic.valtostr(Float16(1.5)) == "1.5"
+        @test tryparse(Float64, qic.valtostr(Float16(0.1))) !== nothing
+
+        #文件往返:含 errdata 的 .qdt → loaddtviewer! 还原原文 → 再转换,结果与首次一致
+        qdtfile = joinpath(mktempdir(), "roundtrip.qdt")
+        qic.JLD2.jldsave(qdtfile; formatversion=1, data=data, errdata=errs)
+        dv = qic.DataViewer()
+        qic.loaddtviewer!(dv, qic.JLD2.load(qdtfile), "t")
+        cols = dv.data["data"]
+        @test cols isa Dict{String,Vector{String}}
+        @test cols["mark/TestIns/I/B"] == ["1.5", "", "OVLOAD"]        #原文在对应位置还原
+        @test !haskey(dv.data, "errdata")                              #还原后不再携带
+        data2, errs2 = qic.convertdatabuf(cols)
+        @test isequal(data2, data) && isequal(errs2, errs) #含 NaN 列需用 isequal 比较
+
+        #保存端写入:DataViewer 保存后文件里列已类型化,errdata 重建
+        qdtout = joinpath(mktempdir(), "saved.qdt")
+        qic.saveqdt(dv, qdtout)
+        f = qic.JLD2.load(qdtout)
+        @test f["data"]["mark/TestIns/I/A"] isa Vector{Float64}
+        @test f["data"]["mark/TestIns/S/A"] isa Vector{String}
+        @test f["errdata"]["mark/TestIns/I/B"] == Dict("2" => "", "3" => "OVLOAD") ||
+              f["errdata"]["mark/TestIns/I/B"] == Dict(2 => "", 3 => "OVLOAD")
+
+        #未经过查看器的读取入口:数值列转字符串、原文还原(FileTree Export / DataFormatter 共用)
+        s = qic.loadstringified(qdtout)
+        @test s["mark/TestIns/I/A"] == ["1.5", "2.5", "3.5"]
+        @test s["mark/TestIns/I/B"] == ["1.5", "", "OVLOAD"]
+
+        #崩溃恢复缓存:两次追加不粘连,值含逗号不错位(修复前分别粘行、截断)
+        qic.QDTCACHESAVEPATH = joinpath(mktempdir(), "a.qdt.cache")
+        qic.saveqdtcache([("k1", "1"), ("k2", "2")])
+        qic.saveqdtcache([("k1", "3"), ("k2", "4")])
+        d = qic.readqdtcache(qic.QDTCACHESAVEPATH)
+        @test d["k1"] == ["1", "3"] && d["k2"] == ["2", "4"]
+        qic.QDTCACHESAVEPATH = joinpath(mktempdir(), "b.qdt.cache")
+        qic.saveqdtcache([("k", "1.5,2.5,3.5")])
+        @test qic.readqdtcache(qic.QDTCACHESAVEPATH)["k"] == ["1.5,2.5,3.5"]
+
+        #DataFormatter 分组合并:两个类型化文件合并后全部为字符串列
+        p1 = joinpath(mktempdir(), "g1.qdt")
+        p2 = joinpath(mktempdir(), "g2.qdt")
+        qic.JLD2.jldsave(p1; formatversion=1, data=Dict("x" => [1.0, 2.0]))
+        qic.JLD2.jldsave(p2; formatversion=1, data=Dict("x" => [3.0]))
+        fdg = qic.FormatDataGroup(data=[qic.FormatData(path=p1), qic.FormatData(path=p2)], merge=true)
+        qic.loaddtviewer!(fdg, "g")
+        @test fdg.dtviewer.data["data"]["x"] == ["1.0", "2.0", "3.0"]
+
+        #网页仪表盘的列类型汇总(Float64×3 / String×3 / Float32×1)
+        @test qic.wd_coltypes(data) == "Float64 × 3 · String × 3 · Float32 × 1"
+        delete!(qic.INSTRCONF, "TestIns")
+    end
+
     @testset "AI client protocol (mock SSE)" begin
         include("ai_client_smoketest.jl")   #独立桩模块 + 本地 mock 服务器:双协议归一化/流式/孤儿消息降级/重定向/错误正文
     end

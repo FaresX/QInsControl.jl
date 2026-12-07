@@ -78,7 +78,7 @@ function edit(fd::FormatData, id)
         if haskey(fd.dtviewer.data, "data")
             exportdata(fd.dtviewer.data["data"])
         else
-            data = @trypasse load(fd.path, "data") Dict()
+            data = loadstringified(fd.path)
             isempty(data) || exportdata(data)
         end
     end
@@ -268,7 +268,7 @@ function loaddtviewer!(fdg::FormatDataGroup, id)
     end
     for (i, fd) in enumerate(fdg.data)
         if isfile(fd.path)
-            data = @trypasse load(fd.path, "data") Dict{String,Vector{String}}()
+            data = loadstringified(fd.path) #数值列先转成字符串列,否则合进 Dict{String,Vector{String}} 时抛类型错误
             if !isempty(data)
                 if fdg.merge
                     for (k, val) in data
@@ -361,8 +361,13 @@ end
 
 function readqdtcache(path)
     data = Dict()
-    for dpair in split(read(path, String), '\n')
-        key, val = string.(split(dpair, ","))
+    for line in split(read(path, String), '\n')
+        isempty(line) && continue #容忍结尾空行
+        #按第一个逗号切分:值里可能带逗号(多字段读数),key 里不含逗号
+        i = findfirst(==(','), line)
+        isnothing(i) && continue
+        key = String(line[1:prevind(line, i)])
+        val = String(line[nextind(line, i):end])
         haskey(data, key) || push!(data, key => [])
         push!(data[key], val)
     end
@@ -377,17 +382,8 @@ function mergecache!(dtviewer::DataViewer, cfgcachepath, qdtcachepath, id)
         end
     end
     data = Dict()
-    savetype = eval(Symbol(CONF.DAQ.savetype))
-    if savetype == String
-        data["data"] = qdata
-    else
-        datafloat = Dict()
-        for (key, val) in qdata
-            dataparsed = tryparse.(savetype, val)
-            datafloat[key] = true in isnothing.(dataparsed) ? val : dataparsed
-        end
-        data["data"] = datafloat
-    end
+    data["data"], errdata = convertdatabuf(qdata)
+    isempty(errdata) || (data["errdata"] = errdata)
     for (key, val) in cfg
         key == "EXTRADATA" && continue
         data[key] = val

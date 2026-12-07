@@ -259,6 +259,14 @@ numread = 1
 optkeys = []                  # optional value list labels, e.g. ["ON", "OFF"]
 optvalues = []                # matching values written to the instrument, e.g. ["1", "0"]
 help = ""                     # human/AI-readable description of this quantity
+datatype = "Float64"          # on-disk type of this quantity's data column: "Float64" | "Int64" | "Float32" | "Float16" | "String"
+
+datatype: use "String" when the value is text (status words, IDN-like replies, dates/times, mixed
+multi-field replies) and "Int64" for integer-valued quantities such as mode codes. For the float types a
+reading that fails to parse is stored as NaN with its raw text kept alongside, so numeric quantities that
+occasionally answer with text ("none", over-range flags) are safe. An Int64 column is stored as integers only
+when every value parses as an integer, otherwise as strings.
+A multi-field quantity (separator set, numread > 1) is stored as one row per field when every field parses.
 
 ### 2. cmdheader auto-codegen (cmdtype = "scpi")
 

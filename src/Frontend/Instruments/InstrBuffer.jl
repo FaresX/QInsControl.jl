@@ -177,7 +177,14 @@ function InstrBuffer(instrnm)
         separator = INSTRCONF[instrnm].quantities[qt].separator
         numread = INSTRCONF[instrnm].quantities[qt].numread
         help = replace(INSTRCONF[instrnm].quantities[qt].help, "\\\n" => "")
-        newqt = quantity(qt, QuantityConf(alias, timeoutw, timeoutr, utype, "", optkeys, optvalues, type, separator, numread, help))
+        #关键字构造:位置构造要求给全所有字段,结构体每加一个字段都会再坏一次
+        newqt = quantity(
+            qt,
+            QuantityConf(
+                alias=alias, timeoutw=timeoutw, timeoutr=timeoutr, U=utype, optkeys=optkeys, optvalues=optvalues,
+                type=type, separator=separator, numread=numread, help=help
+            )
+        )
         instrqts[qt] = newqt
     end
     InstrBuffer(instrnm=instrnm, quantities=instrqts)

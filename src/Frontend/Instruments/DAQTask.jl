@@ -429,26 +429,16 @@ let
         #回写仪器缓冲放到锁外:缺键/下标非法不该让整批数据丢掉,更不能打断采集
         qtstoupdate = []
         for data in packdata
-            splitdata = split(data[1], "/")
-            length(splitdata) == 4 || continue
-            _, instrnm, qt, addr = splitdata
+            colkey = parsecolkey(data[1])
+            isnothing(colkey) && continue
             #用 get 一次取出,避免 haskey 与 getindex 之间被 GUI 线程删掉导致 KeyError
-            inses = get(INSTRBUFFERVIEWERS, instrnm, nothing)
+            inses = get(INSTRBUFFERVIEWERS, colkey.instrnm, nothing)
             isnothing(inses) && continue
-            ibv = get(inses, addr, nothing)
+            ibv = get(inses, colkey.addr, nothing)
             isnothing(ibv) && continue
-            insbuf = ibv.insbuf
-            idx = 0
-            if occursin('[', qt)
-                splitqt = split(qt, '[')
-                length(splitqt) == 2 || continue
-                endswith(splitqt[2], ']') || continue
-                qt = splitqt[1]
-                parsedidx = tryparse(Int, splitqt[2][1:end-1]) #下标非法时按标量处理,不抛异常
-                isnothing(parsedidx) || (idx = parsedidx)
-            end
-            qtins = get(insbuf.quantities, qt, nothing)
+            qtins = get(ibv.insbuf.quantities, colkey.qtnm, nothing)
             isnothing(qtins) && continue
+            idx = colkey.idx
             if idx == 0
                 qtins.read = data[2]
             else
@@ -500,24 +490,134 @@ function process_progressrc()
     end
 end
 
+####### 数据列的落盘类型 #######
+#每列的落盘类型由驱动量的 datatype 声明(InstrConf.jl),没有全局设置。
+#声明值与类型的对应;DATATYPENAMES 同时是 Register 窗口下拉的选项与顺序
+const DATATYPENAMES = ["String", "Float64", "Int64", "Float32", "Float16"]
+const DATATYPES = Dict{String,Type}(
+    "String" => String, "Float64" => Float64, "Int64" => Int64, "Float32" => Float32, "Float16" => Float16
+)
+
+"拆数据列 key `标记/仪器名/量名[i]/地址`(下标可省,0 表示标量)。不是这个格式时返回 nothing。
+各段保持 SubString 不拷贝:数据泵对每个读数都会调用"
+function parsecolkey(key::AbstractString)
+    parts = split(key, "/")
+    length(parts) == 4 || return nothing
+    _, instrnm, qtnm, addr = parts
+    idx = 0
+    if occursin('[', qtnm)
+        splitqt = split(qtnm, '[')
+        (length(splitqt) == 2 && endswith(splitqt[2], ']')) || return nothing
+        qtnm = splitqt[1]
+        parsedidx = tryparse(Int, splitqt[2][1:end-1]) #下标非法时按标量处理,不抛异常
+        isnothing(parsedidx) || (idx = parsedidx)
+    end
+    (instrnm=instrnm, qtnm=qtnm, addr=addr, idx)
+end
+
+"数据列的落盘声明:(类型, 分隔符, 每次读取的字段数)。类型为 nothing 表示 key 对应不到驱动量
+(查询块、@saveblock、Marked 等)或声明值非法。分隔符与字段数取自驱动量,只对未拆分的读数列有效:
+带下标的列(量名[i])的值已经是单个字段"
+function qtstorage(key::AbstractString)
+    colkey = parsecolkey(key)
+    isnothing(colkey) && return (nothing, "", 1)
+    inscf = get(INSTRCONF, colkey.instrnm, nothing)
+    qtcf = isnothing(inscf) ? nothing : get(inscf.quantities, colkey.qtnm, nothing)
+    isnothing(qtcf) && return (nothing, "", 1)
+    t = get(DATATYPES, qtcf.datatype, nothing)
+    colkey.idx == 0 ? (t, qtcf.separator, Int(qtcf.numread)) : (t, "", 1)
+end
+
+qtdatatype(key::AbstractString) = qtstorage(key)[1]
+
+_stringcol(val) = val isa Vector{String} ? val : String[string(v) for v in val]
+
+"多字段读数的一行:按分隔符拆出 nr 个字段且每个都解析成功才有效,否则 nothing"
+function _parserow(s, ::Type{T}, sep, nr::Int) where {T}
+    fields = split(s, sep)
+    length(fields) == nr || return nothing
+    nums = tryparse.(T, fields)
+    all(!isnothing, nums) ? Array{T,1}(nums) : nothing
+end
+
+"一列的落盘形式:每行一个数值,多字段时每行一个字段向量(nr 为字段数)。
+只有浮点列会带无效行(填 NaN);整数列须全部有效才会走到这里"
+function _typedcol(rows, ::Type{T}, nr::Int) where {T}
+    col = nr > 1 ? Array{T,2}(undef, nr, length(rows)) : Array{T,1}(undef, length(rows))
+    for (i, r) in enumerate(rows)
+        if nr > 1
+            col[:, i] .= r === nothing ? NaN : r
+        else
+            col[i] = r === nothing ? NaN : r
+        end
+    end
+    col
+end
+
+"逐行解析一列,返回 (rows, 无效行下标)。rows[i] 是第 i 行解析出的数值,多字段时为字段向量;无效行为 nothing。
+`shadow` 是数据泵入库时解析好的 Float64 影子(DATABUFPARSED),规则相同的列(Float64 与查不到声明的单字段列)
+直接复用它:把整列字符串在保存时重新解析一遍,实测占保存耗时的 98%"
+function _parserows(val, ::Type{T}, sep, width::Int, shadow, key) where {T}
+    if shadow !== nothing && width == 1 && T === Float64
+        col = get(shadow, key, nothing)
+        if col isa Vector{Float64} && length(col) == length(val)
+            #影子为 NaN 的行里,原文本身就是 "NaN" 的是有效读数,不算无效
+            return col, Int[i for i in eachindex(col) if isnan(col[i]) && tryparse(Float64, val[i]) === nothing]
+        end
+    end
+    rows = width > 1 ? [_parserow(s, T, sep, width) for s in val] : tryparse.(T, val)
+    return rows, [i for (i, r) in enumerate(rows) if r === nothing]
+end
+
+"""
+    convertdatabuf(databuf; shadow=nothing) -> (data, errdata)
+
+把字符串数据列转成落盘形式,所有保存路径(采集、查看器、崩溃恢复)共用。每列按 `qtstorage` 的声明处理:
+- 声明 `String`:原样
+- 声明浮点:可解析的存数;解析不了的(通信失败的空串、超量程提示等)存 NaN,原文记入
+  `errdata`(列名 => 位置 => 原文),查看与导出时还原。整列无一解析成功则判为文本列,整列按字符串存。
+  多字段读数(驱动量带分隔符且字段数大于 1)按分隔符拆开,存成 字段数 × 行数 的矩阵;
+  一行要每个字段都解析成功才算有效,所以含非数值字段的量(如 "vac,-range,range,true")整列按字符串存
+- 声明 `Int64`(模式码等整数值的量):整数没有 NaN 可填,全部可解析才存成整数,否则整列按字符串存
+- 查不到声明:全部可解析存 Float64,否则原样
+"""
+function convertdatabuf(databuf::AbstractDict; shadow=nothing)
+    data = Dict{String,Any}()
+    errdata = Dict{String,Dict{Int,String}}()
+    for (key, val) in databuf
+        t, sep, nr = qtstorage(key)
+        if t === String
+            data[key] = _stringcol(val)
+            continue
+        end
+        T = t === nothing ? Float64 : t
+        multi = t !== nothing && sep != "" && nr > 1
+        width = multi ? nr : 1
+        rows, bad = _parserows(val, T, multi ? sep : "", width, shadow, key)
+        if isempty(bad)
+            data[key] = _typedcol(rows, T, width)
+        elseif t === nothing || !(T <: AbstractFloat) || length(bad) == length(rows)
+            #查不到声明的列和整数列须全部可解析才存数(整数没有 NaN 可填);浮点列整列无效说明量本身是文本
+            data[key] = _stringcol(val)
+        else
+            data[key] = _typedcol(rows, T, width) #无效行填 NaN
+            errdata[key] = Dict{Int,String}(i => string(val[i]) for i in bad)
+        end
+    end
+    return data, errdata
+end
+
 function saveqdt()
-    savetype = eval(Symbol(CONF.DAQ.savetype))
     datalen = 0
     jldopen(SAVEPATH, "w") do file
         file["formatversion"] = QDTFMTVERSION
         lock(DATABUF) do DATABUF
             datalen = sum(length(data) for data in values(DATABUF); init=0) #持锁统计,避免锁外遍历
-            if savetype == String
-                file["data"] = DATABUF
-            else
-                datafloat = Dict()
-                for (key, val) in DATABUF
-                    dataparsed = tryparse.(savetype, val)
-                    #必须把 Union{Nothing,T} 收成纯 T 数组:JLD2 写不了带 Nothing 的联合类型数组
-                    datafloat[key] = all(!isnothing, dataparsed) ? Array{savetype,1}(dataparsed) : val
-                end
-                file["data"] = datafloat
-            end
+            #持锁转换:与 newfile/cutting 的清空互斥。加锁顺序与 process_databufrc 一致(DATABUF → DATABUFPARSED);
+            #传入影子,Float64 列复用入库时已解析好的结果
+            data, errdata = lock(shadow -> convertdatabuf(DATABUF; shadow), DATABUFPARSED)
+            file["data"] = data
+            isempty(errdata) || (file["errdata"] = errdata)
         end
         file["circuit"] = CIRCUIT
         file["daqdataplots"] = norealtime!(deepcopy(DAQDATAPLOTS))
@@ -560,9 +660,12 @@ function savecfgcache()
     end
 end
 function saveqdtcache(cache)
+    #每条记录以换行结尾:不带换行时第二次追加会粘到上一行末尾(readqdtcache 按行解析会错位)
     data = join(map(x -> string(x[1], ",", x[2]), cache), '\n')
+    isempty(data) && return
     open(QDTCACHESAVEPATH, "a+") do file
         write(file, data)
+        write(file, "\n")
     end
 end
 

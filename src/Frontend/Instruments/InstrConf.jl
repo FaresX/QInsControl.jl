@@ -20,6 +20,8 @@ end
     separator::String = ""
     numread::Cint = 1
     help::String = ""
+    #该量的数据列落盘类型,取值见 DAQTask.jl 的 DATATYPES。新字段一律用关键字构造,位置构造要求给全所有字段
+    datatype::String = "Float64"
 end
 
 @kwdef mutable struct OneInstrConf

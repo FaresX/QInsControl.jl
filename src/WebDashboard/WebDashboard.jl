@@ -275,6 +275,17 @@ function wd_cols(data::AbstractDict)
     return cols, nmax
 end
 
+"文件里各数据列的实际落盘类型汇总,如 \"Float64 × 3 · String × 1\""
+function wd_coltypes(data::AbstractDict)
+    counts = OrderedDict{String,Int}()
+    for (_, v) in data
+        v isa AbstractArray || continue
+        tn = v isa AbstractMatrix ? string(eltype(v), " 矩阵") : string(eltype(v))
+        counts[tn] = get(counts, tn, 0) + 1
+    end
+    join([string(t, " × ", n) for (t, n) in sort!(collect(counts); by=last, rev=true)], " · ")
+end
+
 function api_file_data(params)
     f = wd_safejoin(get(params, "path", ""))
     (f === nothing || !isfile(f)) && return Dict("error" => "file not found")
@@ -292,7 +303,7 @@ function api_file_data(params)
         "size" => st.size,
         "mtime" => Dates.format(unix2datetime(st.mtime), "MM-dd HH:mm"),
         "explog" => task === nothing ? "" : String(task.explog),
-        "savetype" => CONF.DAQ.savetype,
+        "columntypes" => wd_coltypes(data),
         "cols" => cols,
         "n" => n,
         "map2d" => nothing

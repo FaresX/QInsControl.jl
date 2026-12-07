@@ -1,7 +1,6 @@
 let
     selectedpref::String = "General"
     ecds::Vector{String} = encodings()
-    datatypes::Vector{String} = ["String", "Float16", "Float32", "Float64"]
     openglversions::Vector{String} = ["3.0", "3.1", "3.2", "3.3", "4.0", "4.1", "4.2", "4.3", "4.4", "4.5", "4.6"]
     global function Preferences(p_open::Ref{Bool})
         # CImGui.SetNextWindowPos((100, 100), CImGui.ImGuiCond_Once)
@@ -208,7 +207,6 @@ let
                     mlstr("equal step sampling"), mlstr("fixed step sampling"), &CONF.DAQ.equalstep;
                     local_pos_x=12ftsz
                 ))
-                @c ComboS(mlstr("stored data type"), &CONF.DAQ.savetype, datatypes)
                 @c CImGui.DragInt(
                     stcstr(mlstr("saving time"), " (min)"),
                     &CONF.DAQ.savetime,
