@@ -34,10 +34,18 @@ let
     toastlock = ReentrantLock()
     lastheights = Float32[]  # 上一帧各 toast 高度,用于本帧堆叠定位(高度变化只跳一次)
 
-    global function toast(type::Symbol, title::AbstractString, msg::AbstractString = ""; duration::Real = MORESTYLE.Variables.ToastDuration)
+    global function toast(type::Symbol, title::AbstractString, msg::AbstractString = "";
+        duration::Union{Real,Nothing}=nothing)
         type in keys(toasticons) || (type = :info)
+        #UI 未启动时(workload 被剥离的构建/测试先行调用)MORESTYLE 尚未赋值:退回默认时长,
+        #toast 入队即可,UI 首帧后 rendernotifications 照常渲染
+        dur = if isnothing(duration)
+            isdefined(@__MODULE__, :MORESTYLE) ? Float64(MORESTYLE.Variables.ToastDuration) : 6.0
+        else
+            Float64(duration)
+        end
         lock(toastlock) do
-            push!(toasts, Toast(type, String(title), String(msg), time(), Float64(duration)))
+            push!(toasts, Toast(type, String(title), String(msg), time(), dur))
             length(toasts) > 8 && popfirst!(toasts)
         end
         dorender()

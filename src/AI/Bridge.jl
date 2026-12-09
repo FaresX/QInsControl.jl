@@ -345,6 +345,8 @@ end
 "tail 今日日志(CONF.Logs.dir/<年>/<年-月>/<日>.log,与 Logger 窗口同一文件),按 ┌/└ 块切分,
 筛出 Error/Warning 块;每块截 600 字符防栈爆炸。报错求助链的数据源"
 function ai_recent_errors(n::Int=8)
+    #CONF 由 loadconf 赋值(julia_main 启动链);剥离 workload 的构建/测试先行调用时兜底
+    isdefined(qc, :CONF) || return "(logger not initialized)"
     date = Dates.today()
     logdir = joinpath(qc.CONF.Logs.dir, string(Dates.year(date)), string(Dates.year(date), "-", Dates.month(date)))
     logfile = joinpath(logdir, string(date, ".log"))

@@ -225,7 +225,8 @@ let
         hasaddevent[] = false
     end
     global function dorender(n=1, skip=true)
-        CONF.Basic.waitevents || return
+        #UI 未初始化时(workload 被剥离的构建/测试先行)CONF 尚未赋值:无可渲染对象,直接返回
+        (!isdefined(@__MODULE__, :CONF) || !CONF.Basic.waitevents) && return
         if eventnum[] < 1800 && ((skip && !hasaddevent[]) || !skip)
             Threads.atomic_add!(eventnum, n)
             hasaddevent[] = true
