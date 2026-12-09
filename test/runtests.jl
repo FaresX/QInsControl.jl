@@ -826,60 +826,60 @@ using Test
                 # ItemClick(MORESTYLE.Icons.HoldPin)
             end
         end
-        # ts = []
-        # push!(ts, @register_test(engine, "QInsControl", "DAQ run task 1"))
-        # push!(ts, @register_test(engine, "QInsControl", "DAQ run task 2"))
-        # push!(ts, @register_test(engine, "QInsControl", "DAQ run task 3"))
-        # push!(ts, @register_test(engine, "QInsControl", "DAQ run task 4"))
-        # push!(ts, @register_test(engine, "QInsControl", "DAQ run task 5"))
-        # for i in 1:5
-        #     # i in [2,4, 5] && continue
-        #     ts[i].TestFunc = () -> begin
-        #         qic.closeallwindows() #兜底关闭前序残留窗口(无标题栏窗口 ITE 挪不动)
-        #         SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobartask").Window)
-        #         ItemClick("###task$i", ig.ImGuiMouseButton_Right)
-        #         ItemClick(string("//\$FOCUSED/", string(MORESTYLE.Icons.RunTask, " ", mlstr("Run"))))
-        #         timedwait(() -> (Yield(); false), i == 3 ? 4 : 12)
-        #         SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobarplot").Window)
-        #         if i == 1
-        #             ItemClick("###plot1")
-        #         elseif i == 4
-        #             ItemClick("###plot2")
-        #         elseif i == 5
-        #             ItemClick("###plot1")
-        #             ItemClick("###plot2")
-        #         end
-        #         SetRef(WindowInfo("//###MainWindow/main/left/queue").Window)
-        #         ItemClick(string(MORESTYLE.Icons.Update, "##update showing plots"))
-        #         # SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobarplot/DataPlots").Window)
-        #         if i == 3
-        #             SetRef(WindowInfo("//###MainWindow/main/right").Window)
-        #             ItemClick(MORESTYLE.Icons.Instruments)
-        #             ItemClick(MORESTYLE.Icons.InstrumentsSetting)
-        #             SetRef(WindowInfo("//###MainWindow/main/right/right content/border2").Window)
-        #             ItemOpen("VirtualInstr")
-        #             ItemOpen("VirtualInstr/VIRTUAL::ADDRESS")
-        #             ItemClick("VirtualInstr/VIRTUAL::ADDRESS/Demo")
-        #             SetRef(WindowInfo("//VirtualInstrVIRTUAL::ADDRESSDemo/drawing area").Window)
-        #             ItemClick("28")
-        #             while qic.INSTRBUFFERVIEWERS["VirtualInstr"]["VIRTUAL::ADDRESS"].insbuf.quantities["I"].uindex != 3
-        #                 ItemClick("30")
-        #             end
-        #             ItemInputValue("32", 0.06)
-        #             ItemInputValue("33", -1.2)
-        #             ItemClick("35")
-        #             timedwait(() -> (Yield(); false), 12)
-        #             ItemInputValue("33", 1.24)
-        #             ItemClick("35")
-        #             timedwait(() -> (Yield(); false), 12)
-        #             ItemInputValue("33", -1.24)
-        #             ItemClick("35")
-        #             timedwait(() -> (Yield(); false), 12)
-        #             WindowClose("//VirtualInstrVIRTUAL::ADDRESSDemo")
-        #         end
-        #         timedwait(() -> (Yield(); !qic.SYNCSTATES[qic.IsDAQTaskRunning]), 60)
-        #     end
-        # end
+        ts = []
+        push!(ts, @register_test(engine, "QInsControl", "DAQ run task 1"))
+        push!(ts, @register_test(engine, "QInsControl", "DAQ run task 2"))
+        push!(ts, @register_test(engine, "QInsControl", "DAQ run task 3"))
+        push!(ts, @register_test(engine, "QInsControl", "DAQ run task 4"))
+        push!(ts, @register_test(engine, "QInsControl", "DAQ run task 5"))
+        for i in 1:5
+            # i in [2,4, 5] && continue
+            ts[i].TestFunc = () -> begin
+                qic.closeallwindows() #兜底关闭前序残留窗口(无标题栏窗口 ITE 挪不动)
+                SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobartask").Window)
+                ItemClick("###task$i", ig.ImGuiMouseButton_Right)
+                ItemClick(string("//\$FOCUSED/", string(MORESTYLE.Icons.RunTask, " ", mlstr("Run"))))
+                timedwait(() -> (Yield(); false), i == 3 ? 4 : 12)
+                SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobarplot").Window)
+                if i == 1
+                    ItemClick("###plot1")
+                elseif i == 4
+                    ItemClick("###plot2")
+                elseif i == 5
+                    ItemClick("###plot1")
+                    ItemClick("###plot2")
+                end
+                SetRef(WindowInfo("//###MainWindow/main/left/queue").Window)
+                ItemClick(string(MORESTYLE.Icons.Update, "##update showing plots"))
+                # SetRef(WindowInfo("//###MainWindow/main/left/queue/scrobarplot/DataPlots").Window)
+                if i == 3
+                    SetRef(WindowInfo("//###MainWindow/main/right").Window)
+                    ItemClick(MORESTYLE.Icons.Instruments)
+                    ItemClick(MORESTYLE.Icons.InstrumentsSetting)
+                    SetRef(WindowInfo("//###MainWindow/main/right/right content/border2").Window)
+                    ItemOpen("VirtualInstr")
+                    ItemOpen("VirtualInstr/VIRTUAL::ADDRESS")
+                    ItemClick("VirtualInstr/VIRTUAL::ADDRESS/Demo")
+                    SetRef(WindowInfo("//VirtualInstrVIRTUAL::ADDRESSDemo/drawing area").Window)
+                    ItemClick("28")
+                    while qic.INSTRBUFFERVIEWERS["VirtualInstr"]["VIRTUAL::ADDRESS"].insbuf.quantities["I"].uindex != 3
+                        ItemClick("30")
+                    end
+                    ItemInputValue("32", 0.06)
+                    ItemInputValue("33", -1.2)
+                    ItemClick("35")
+                    timedwait(() -> (Yield(); false), 12)
+                    ItemInputValue("33", 1.24)
+                    ItemClick("35")
+                    timedwait(() -> (Yield(); false), 12)
+                    ItemInputValue("33", -1.24)
+                    ItemClick("35")
+                    timedwait(() -> (Yield(); false), 12)
+                    WindowClose("//VirtualInstrVIRTUAL::ADDRESSDemo")
+                end
+                timedwait(() -> (Yield(); !qic.SYNCSTATES[qic.IsDAQTaskRunning]), 60)
+            end
+        end
 
         qic.julia_main(; engine, doexit=false) #不 exit:让 Test 汇总正常打印,进程退出码如实反映测试结果
 

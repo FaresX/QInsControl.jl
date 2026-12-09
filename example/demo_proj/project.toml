@@ -12,7 +12,7 @@ order = ["R - I - B.plot"]
 [[tasks.items]]
 group = "Single Line"
 dir = "Single Line"
-order = ["Sinlgle Line with Sweep.task", "Error Sinlgle Line with Set.task", "Control.task"]
+order = ["Single Line with Sweep.task", "Error Single Line with Set.task", "Control.task"]
 [[tasks.items]]
 group = "2D Map"
 dir = "2D Map"
