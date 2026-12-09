@@ -17,9 +17,9 @@ let
             CImGui.Separator()
 
             if phase == :unsupported
-                # 非便携安装:应用内更新不可用,引导去浏览器
+                # 未识别的安装形态(开发环境等):引导去发布页
                 CImGui.TextColored(
-                    MORESTYLE.Colors.WarnText, mlstr("in-app update is only available for the portable edition")
+                    MORESTYLE.Colors.WarnText, mlstr("in-app update is unavailable in this installation")
                 )
                 CImGui.TextLinkOpenURL(
                     mlstr("open release page"), "https://github.com/FaresX/QInsControl.jl/releases/latest"
@@ -72,7 +72,8 @@ let
                         stcstr(MORESTYLE.Icons.SaveButton, " ", mlstr("quit and install"));
                         size = (-1, 0)
                     )
-                        stop() # 正常退出路径:启动器链在进程结束后应用全部补丁并重启
+                        applyonexit!() # 安装包形态:派发"退出后拉起安装器"的等待脚本(其余形态由启动器链处理)
+                        stop() # 正常退出路径:启动器链在进程结束后应用全部更新并重启
                     end
                     CImGui.TextColored(
                         MORESTYLE.Colors.InfoText, mlstr("patches are installed automatically after exit")
