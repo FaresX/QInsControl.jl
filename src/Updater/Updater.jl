@@ -71,7 +71,7 @@ function checkupdate!()
     @spawn_record "update: check" begin
         for i in 1:6
             try
-                rels = releases("FaresX/QInsControl.jl"; per_page = 100)[1]
+                rels = releases("FaresX/QInsControl.jl"; params = Dict("per_page" => 100))[1]  # GitHub.jl 5.14:per_page 走 params 查询串
                 tags = VersionNumber[]
                 patches = Dict{VersionNumber, PatchInfo}()   # :portable 补丁链(按 from 索引)
                 packages = Dict{VersionNumber, PatchInfo}()  # :appzip/:appsetup 全量包(按版本索引)
