@@ -6,7 +6,15 @@ _prev_qic_assets = get(ENV, "QInsControlAssets", nothing)  # 文件末尾恢复:
 if isdir(assets)
     mkpath(joinpath(assets, "Necessity"))  # 资产目录存在但 Necessity 缺失时,saveconf_ai 也能落盘
 else
+    # 无开发资产(create_app 等构建的运行环境):当前 ENV 指向的出厂资源库(Confs 等
+    # INSTRCONF 依赖齐全)整库复制到隔离临时目录——AI 初始化的写入只碰副本
     assets = mktempdir()
+    src = _prev_qic_assets
+    if src !== nothing && isdir(src)
+        for f in readdir(src)
+            cp(joinpath(src, f), joinpath(assets, f); force = true)
+        end
+    end
     mkpath(joinpath(assets, "Necessity"))
 end
 ENV["QInsControlAssets"] = assets
@@ -15,6 +23,14 @@ import JSON
 using QInsControl
 const AI = QInsControl.QInsControlAI
 
+# 剥离 @compile_workload 的构建(如 --app)不会把 CONF/INSTRCONF 烙进包镜像,测试自行兜底:
+# CONF 直接置默认值;INSTRCONF 按当前资产库的 Confs 补齐(region-scan 的 gencodes_read
+# 读 INSTRCONF[instrnm].quantities,依赖真实仪器 conf 注册)。便携构建里 workload 已置值时
+# 沿用/重读等价
+isdefined(QInsControl, :CONF) || Core.eval(QInsControl, :(CONF = Conf()))
+isdir(joinpath(ENV["QInsControlAssets"], "Confs")) && QInsControl.loadinsconf(false)
+
+try
 QInsControl.initialize_ai!()
 @assert isfile(AI.aiconfpath()) "ai.toml not written"
 println("[ok] ai.toml written to ", AI.aiconfpath())
@@ -450,7 +466,9 @@ begin
     cpu = QIC.CPU
     cpu.running[] = true
     ct = QIC.Controller("VirtualInstr", "VIRTUAL::ADDRESS"; busytimeout = 2)
-    st = QIC.FakeVIRegion(0.0, 0.0)
+    # 构造走 Core.eval 新求值单元(= 当前世界):同 thunk(begin/try 块)里直接调用
+    # Core.eval 刚定义的构造器会撞 world-age("method too new",Julia 1.12+ 严格化)
+    st = Core.eval(QIC, :(FakeVIRegion(0.0, 0.0)))
     _old_instrs = copy(cpu.instrs)
     _old_ctrls = copy(cpu.controllers)
     _old_handlers = copy(cpu.taskhandlers)
@@ -517,10 +535,13 @@ begin
     println("AI integration smoke passed.")
 end
 
+finally
 # 恢复资产目录环境:本文件为隔离 AI 初始化而重定向了 ENV,不恢复会让
-# 后续测试(ITE 电池启动真实应用)读不到 Languages 等资产而静默降级
+# 后续测试(ITE 电池启动真实应用)读不到 Languages 等资产而静默降级。
+# 必须放 finally:中途任何报错都不得跳过恢复
 if _prev_qic_assets === nothing
     delete!(ENV, "QInsControlAssets")
 else
     ENV["QInsControlAssets"] = _prev_qic_assets
+end
 end
