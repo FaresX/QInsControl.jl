@@ -70,7 +70,7 @@ QIC address: TCPSOCKET::127.0.0.1::6060::QIC::SERIAL::COM1 [**server**::QIC::**i
 ## example
 
 ![image](example/demo.png)
-A simple project file [demo.daq](example) is in the example folder, which gives some ideas to write
+A simple project folder [demo_proj](example/demo_proj) is in the example folder, which gives some ideas to write
 your own scripts.
 
 ## scripts

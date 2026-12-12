@@ -348,8 +348,8 @@ task.
 
 All elements above together make up one project. One can save and load a project (tasks, scripts,
 circuits and plots) to conveniently reuse them. Loading is blocked while a DAQ task is running.
-Old project files are migrated automatically. One example file
-[demo.daq](https://github.com/FaresX/QInsControl.jl/tree/master/example) can be found in example folder.
+One example project [demo_proj](https://github.com/FaresX/QInsControl.jl/tree/master/example/demo_proj)
+can be found in the example folder.
 
 # Remote Mode (QIC)
 
