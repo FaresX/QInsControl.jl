@@ -159,7 +159,7 @@ function sse_request(f::Function, url, headers, body, timeout, stop, status)
     #read_idle_timeout(两次读之间的最长等待),即 1.x readtimeout 在 2.x 的对应关键字。
     #SSE 的 data: 事件多行 data 合并语义与流式协议一致。
     #请求放在子任务里跑:阻塞读期间无法轮询 stop(思考型模型长时间不出首帧);
-    #停止时 close(BufferStream) 掐断读循环,request 任务随后自然结束。
+    #停止时关 buf 掐断读写两端,流式中止立刻生效。
     #不能用 schedule(InterruptException) 强断:轮询判定与任务结束存在竞态,若任务恰已进入
     #收尾钩子(task_done_hook),异常会投递进无人处理的位置,Julia 以 "no exception handler"
     #直接强退整个进程(实测:停止时机撞上流自然结束即触发)
@@ -172,11 +172,23 @@ function sse_request(f::Function, url, headers, body, timeout, stop, status)
                 read_idle_timeout = max(1, round(Int, timeout)), connect_timeout = 15,
                 retry = false, status_exception = true)
         catch e
-            status[] == :aborted || (err[] = e)
+            #保留先到的错误:读侧(f 回调)可能已记录更早的根因
+            status[] == :aborted || (err[] = err[] === nothing ? e : err[])
         finally
             close(buf) #读端据此收到干净的 EOF
         end
     end)
+    #停止监视:读循环只在数据到达时才轮询 stop(思考型模型长时间不出帧时根本轮不到);
+    #独立任务周期检查,命中即置 aborted 并关 buf,读循环与 request 任务同时被掐断
+    Threads.@spawn begin
+        try
+            while !istaskdone(t) && !stop()
+                sleep(0.1)
+            end
+            istaskdone(t) || (status[] = :aborted; close(buf))
+        catch
+        end
+    end
     dataline = ""
     try
         for line in eachline(buf)
@@ -194,6 +206,15 @@ function sse_request(f::Function, url, headers, body, timeout, stop, status)
     catch e
         #读侧异常(如停止时管道写端报错):仅在无任务侧错误时记它,aborted 交给上层判定
         status[] == :aborted || (err[] = err[] === nothing ? e : err[])
+    end
+    #中止/出错后流对本函数已无意义:关 buf 掐断 request 任务的写入(它可能还在收服务器
+    #剩余内容,不关则 wait(t) 要等整段流结束——长回复停止实测 9s),随即返回不等任务收尾
+    #(任务可能阻塞在 socket 读上,close(buf) 叫不醒;等它只会让"已停止"的会话继续占忙碌。
+    #任务经 errormonitor 兜底,收尾异常被自身 catch 吞掉)
+    if status[] == :aborted || err[] !== nothing
+        try; close(buf); catch; end
+        err[] === nothing || throw(err[])
+        return nothing
     end
     wait(t)
     err[] === nothing || throw(err[]) #不能用 rethrow:此处不在 catch 作用域,1.12 会抛 "rethrow not allowed" 掩盖真错误
