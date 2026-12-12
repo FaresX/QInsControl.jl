@@ -16,7 +16,7 @@ let
         CImGui.Text(label)
         CImGui.SetNextWindowSize((1000, 600))
         if CImGui.BeginPopup(label)
-            ImGuiTextFilter_Draw(filter, "Filter ICONS", 0)
+            ImGuiTextFilter_Draw(filter, "Filter ICONS")
             CImGui.Columns(24, C_NULL, false)
             for (i, icon) in enumerate(fieldnames(Icon))
                 ImGuiTextFilter_PassFilter(filter, pointer(string(icon)), C_NULL) || continue

@@ -20,7 +20,7 @@ let
         if iscombo
             haskey(filterlist, label) || (filterlist[label] = ImGuiTextFilter_ImGuiTextFilter(C_NULL))
             filter = filterlist[label]
-            ImGuiTextFilter_Draw(filter, mlstr("Filter"), 0)
+            ImGuiTextFilter_Draw(filter, mlstr("Filter"))
             item_list = f()
             for item in item_list
                 ImGuiTextFilter_PassFilter(filter, pointer(string(item)), C_NULL) || continue

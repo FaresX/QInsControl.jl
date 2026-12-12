@@ -112,6 +112,8 @@ Base.setindex!(x::QImGuiColors, v, i::Int) = setproperty!(x, fieldnames(QImGuiCo
     TreeLinesFlags::ImGuiTreeNodeFlags = ImGuiTreeNodeFlags_None
     TreeLinesSize::Cfloat = 4
     TreeLinesRounding::Cfloat = 4
+    MenuItemRounding::Cfloat = 0
+    SelectableRounding::Cfloat = 0
     DragDropTargetRounding::Cfloat = 4
     DragDropTargetBorderSize::Cfloat = 2
     DragDropTargetPadding::Cfloat = 4
@@ -119,6 +121,7 @@ Base.setindex!(x::QImGuiColors, v, i::Int) = setproperty!(x, fieldnames(QImGuiCo
     ColorButtonPosition::Int32 = ImGuiDir_Right
     ButtonTextAlign::Vector{Cfloat} = [0.5, 0.5]
     SelectableTextAlign::Vector{Cfloat} = [0, 0]
+    InputTextCursorSize::Cfloat = 1
     SeparatorSize::Cfloat = 1
     SeparatorTextBorderSize::Cfloat = 3
     SeparatorTextAlign::Vector{Cfloat} = [0.0, 0.5]
@@ -129,9 +132,12 @@ Base.setindex!(x::QImGuiColors, v, i::Int) = setproperty!(x, fieldnames(QImGuiCo
     DockingSeparatorSize::Cfloat = 2
     MouseCursorScale::Cfloat = 1
     AntiAliasedLines::Bool = true
-    AntiAliasedLinesUseTex::Bool = true
+    AntiAliasedLineEnds::Bool = false
     AntiAliasedFill::Bool = true
-    CurveTessellationTol::Cfloat = 1.25
+    #字段集须与 CImGui 的 ImGuiStyle 一一对应(convert/loadstyle 按 fieldnames(ImGuiStyle) 逐字段拷贝)。
+    #CurveTessellationMaxError(像素)是旧 CurveTessellationTol(像素²)的平方根:1.12 = √1.25,曲线细分精度不变;
+    #AntiAliasedLinesUseTex 已被 Dear ImGui 1.93 移除(抗锯齿线恒用纹理)。旧主题 toml 里的这两个键加载时被忽略
+    CurveTessellationMaxError::Cfloat = 1.12
     CircleTessellationMaxError::Cfloat = 0.3
     Colors::QImGuiColors = QImGuiColors()
     HoverStationaryDelay::Cfloat = 0
@@ -528,7 +534,7 @@ let
                 @c CImGui.Combo("##output_type", &output_dest, stcstr(mlstr("To Clipboard"), "\0", mlstr("To TTY"), "\0"))
                 CImGui.SameLine()
                 @c CImGui.Checkbox(mlstr("Only Modified Colors"), &output_only_modified)
-                ImGuiTextFilter_Draw(filter, mlstr("Filter colors"), 0)
+                ImGuiTextFilter_Draw(filter, mlstr("Filter colors"))
                 if CImGui.RadioButton(mlstr("Opaque"), alpha_flags == ImGuiColorEditFlags_AlphaBar)
                     alpha_flags = ImGuiColorEditFlags_AlphaOpaque
                 end
@@ -724,7 +730,7 @@ let
                 @c CImGui.Combo("##output_type", &output_dest, stcstr(mlstr("To Clipboard"), "\0", mlstr("To TTY"), "\0"))
                 CImGui.SameLine()
                 @c CImGui.Checkbox(mlstr("Only Modified Colors"), &output_only_modified)
-                ImGuiTextFilter_Draw(filter, mlstr("Filter colors"), 0)
+                ImGuiTextFilter_Draw(filter, mlstr("Filter colors"))
                 if CImGui.RadioButton(mlstr("Opaque"), alpha_flags == ImGuiColorEditFlags_AlphaOpaque)
                     alpha_flags = ImGuiColorEditFlags_AlphaOpaque
                 end
@@ -772,7 +778,7 @@ let
             end
             if CImGui.BeginTabItem(mlstr("Icons"))
                 icons = fieldnames(MoreStyleIcon)
-                ImGuiTextFilter_Draw(icons_filter, "Filter icons", 0)
+                ImGuiTextFilter_Draw(icons_filter, "Filter icons")
                 # CImGui.SameLine()
                 # if @c IconSelector("To Clipboard", &icon_to_clipboard)
                 #     CImGui.LogToClipboard()

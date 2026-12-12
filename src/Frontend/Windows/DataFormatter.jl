@@ -198,7 +198,7 @@ function edit(dft::DataFormatter, id)
         CImGui.AddRect(
             CImGui.GetWindowDrawList(), rmin, rmax,
             MORESTYLE.Colors.ShowTextRect,
-            MORESTYLE.Variables.TextRectRounding, MORESTYLE.Variables.TextRectThickness, ImDrawFlags_RoundCornersAll
+            MORESTYLE.Variables.TextRectRounding, MORESTYLE.Variables.TextRectThickness, ImDrawFlags_RoundAll
         )
         CImGui.SameLine()
         CImGui.Button(MORESTYLE.Icons.Delete, (3ftsz / 2, Cfloat(0))) && (isempty(dft.data) || pop!(dft.data))

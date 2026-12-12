@@ -764,7 +764,9 @@ using Test
             empty!(QInsControl.get_fileviewers())
             path = abspath(@__DIR__)
             push!(QInsControl.get_fileviewers(), QInsControl.FileViewer(filetree=QInsControl.FolderFileTree(path)))
-            OpenAndClose(string("//dtv1/**/", MORESTYLE.Icons.OpenFolder, " ", path)) do
+            #ImGuiTestEngine 3.0(测试引擎 v1.93)起引用串里的 `\` 是转义符(本身不参与哈希):标签含 Windows 路径时
+            #须写成 `\\` 才与控件真实 ID 对得上,裸路径会报 Unable to locate item(下方 DataViewer 同理)
+            OpenAndClose(string("//dtv1/**/", MORESTYLE.Icons.OpenFolder, " ", replace(path, "\\" => "\\\\"))) do
                 ItemClick(string("//dtv1/**/", MORESTYLE.Icons.OpenFile, " test1.qdt"))
                 SetRef(WindowInfo(replace(string("//test1.qdt##", path, "\\test1.qdt/DataViewer"), "\\" => "\\\\")).Window)
                 ItemClick(string("//dtv1/**/", MORESTYLE.Icons.OpenFile, " test1.qdt"))
@@ -772,7 +774,7 @@ using Test
         end
         @register_test(engine, "QInsControl", "DataViewer") do
             path = abspath(@__DIR__)
-            OpenAndClose(string("//dtv1/**/", MORESTYLE.Icons.OpenFolder, " ", path)) do
+            OpenAndClose(string("//dtv1/**/", MORESTYLE.Icons.OpenFolder, " ", replace(path, "\\" => "\\\\"))) do #路径转义见 Pre-DataViewer
                 for i in 1:2
                     ItemClick(string("//dtv1/**/", MORESTYLE.Icons.OpenFile, " test$i.qdt"))
                     SetRef(WindowInfo(replace(string("//test$i.qdt##", path, "\\test$i.qdt/DataViewer"), "\\" => "\\\\")).Window)

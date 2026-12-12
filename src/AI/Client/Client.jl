@@ -72,6 +72,9 @@ end
 function istransientconn(e)
     e isa EOFError && return true
     e isa Base.IOError && return true
+    #isrecoverable 是 HTTP.jl 的官方瞬态判定(连接被重置/提前关闭/连接或握手超时等 HTTPError);
+    #HTTP.isrecoverable 自 2.x 起导出(1.x 只藏在内部子模块里),用 isdefined 守卫
+    isdefined(HTTP, :isrecoverable) && e isa Exception && HTTP.isrecoverable(e) && return true
     if e isa ArgumentError
         msg = sprint(showerror, e)
         occursin("change the mode from close", msg) && return true
@@ -152,6 +155,8 @@ function sse_request(f::Function, url, headers, body, timeout, stop, status)
     #HTTP 1.x 形态:response_stream 让 HTTP 自己处理 chunked/CL 解码与响应边界,
     #我们只逐行读 BufferStream——1.x 直接 eachline(Stream) 是裸 socket 读,不感知
     #响应结束,读完会撞 EOF 抛 RequestError(实测)。
+    #HTTP 2.x 沿用同一形态(resp.body 为 nothing,数据只写入 response_stream);超时用
+    #read_idle_timeout(两次读之间的最长等待),即 1.x readtimeout 在 2.x 的对应关键字。
     #SSE 的 data: 事件多行 data 合并语义与流式协议一致。
     #请求放在子任务里跑:阻塞读期间无法轮询 stop(思考型模型长时间不出首帧);
     #停止时 close(BufferStream) 掐断读循环,request 任务随后自然结束。
@@ -164,7 +169,7 @@ function sse_request(f::Function, url, headers, body, timeout, stop, status)
         try
             HTTP.request("POST", url, headers, body;
                 response_stream = buf,
-                readtimeout = max(1, round(Int, timeout)), connect_timeout = 15,
+                read_idle_timeout = max(1, round(Int, timeout)), connect_timeout = 15,
                 retry = false, status_exception = true)
         catch e
             status[] == :aborted || (err[] = e)

@@ -203,11 +203,11 @@ function editShape(opts::QuantityWidgetOption, ::Val{:rect})
     b = cspos .+ opts.itemsize
     CImGui.AddRectFilled(
         drawlist, cspos, b, opts.bgcolor,
-        opts.rounding, ImDrawFlags_RoundCornersAll
+        opts.rounding, ImDrawFlags_RoundAll
     )
     CImGui.AddRect(
         drawlist, cspos, b, opts.bdcolor,
-        opts.bdrounding, opts.bdthickness, ImDrawFlags_RoundCornersAll
+        opts.bdrounding, opts.bdthickness, ImDrawFlags_RoundAll
     )
     return false
 end

@@ -32,7 +32,7 @@ Configurations.@option mutable struct OptAI
     withhelp::Bool = true               # 快照是否包含仪器量 help 字段
     maxhistory::Cint = 24                # 发送给模型的最大历史消息数(不含 system)
     maxtoolturns::Cint = 36              # Agent 工具循环轮数上限(完整仪器构建流程 10+ 次调用,8 轮不够)
-    timeout::Cint = 180                  # HTTP readtimeout(秒)
+    timeout::Cint = 180                  # HTTP 读空闲超时 read_idle_timeout(秒)
     confirmwrites::Bool = true          # 写仪器/改工程前弹确认
     allowweb::Bool = true               # 允许 AI 联网搜索手册/抓取文档页(写驱动时查 SCPI)
     encryptkeys::Bool = true            # ai.toml 落盘时对明文 apikey 做 DPAPI 加密(Windows)

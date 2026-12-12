@@ -591,6 +591,11 @@ stopchat!() = lock(() -> (CHAT.stop = true), CHATLOCK)
 function istransient(e)
     e isa HTTP.StatusError && e.status in (408, 429, 500, 502, 503, 504) && return true
     e isa Base.IOError && return true          #连接失败/对端重置(HTTP.jl 没有 ConnectException)
+    #按类型识别连接层瞬断:isrecoverable 是 HTTP.jl 的官方瞬态判定(连接被重置/提前关闭/连接或握手超时等),
+    #不依赖报错文本碰巧含 "connection"/"timeout";其余超时错误也一律视为瞬态(与下方文本匹配的行为一致)。
+    #HTTP.isrecoverable 自 2.x 起导出(1.x 只藏在内部子模块里),用 isdefined 守卫
+    isdefined(HTTP, :isrecoverable) && e isa Exception &&
+        (e isa HTTP.TimeoutError || HTTP.isrecoverable(e)) && return true
     msg = lowercase(sprint(showerror, e))
     for pat in ("timeout", "timed out", "connection", "eof", "reset", "dns", "unreachable")
         occursin(pat, msg) && return true

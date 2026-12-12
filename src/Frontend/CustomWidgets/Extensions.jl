@@ -87,14 +87,20 @@ function CImGui.AddImage(
         CImGui.ImVec2(uv_min...), CImGui.ImVec2(uv_max...), CImGui.ColorConvertFloat4ToU32(col)
     )
 end
+#Dear ImGui 1.93(CImGui v10)起 AddLine 不再给端点加 0.5px 偏移(描边默认居中),整数坐标的
+#1px 线会各跨半个像素行而发虚;StrokeLegacy 即 1.93 之前的定位方式(端点 +0.5),控件外观保持不变。
+#直接调 CImGui 原生签名(颜色为 ImU32)的调用点须自行传该 flag
 function CImGui.AddLine(
     self,
     p1::Union{ImVec2,NTuple{2},Vector},
     p2::Union{ImVec2,NTuple{2},Vector},
     col::Union{ImVec4,NTuple{4},Vector},
-    thickness=1.0
+    thickness=1.0, flags=0,
 )
-    CImGui.AddLine(self, CImGui.ImVec2(p1...), CImGui.ImVec2(p2...), CImGui.ColorConvertFloat4ToU32(col), thickness)
+    CImGui.AddLine(
+        self, CImGui.ImVec2(p1...), CImGui.ImVec2(p2...), CImGui.ColorConvertFloat4ToU32(col),
+        thickness, flags | ImDrawFlags_StrokeLegacy
+    )
 end
 function CImGui.AddRect(
     self,

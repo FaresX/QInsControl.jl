@@ -50,12 +50,13 @@ function TextRect(
     bdrounding=MORESTYLE.Variables.TextRectRounding,
     thickness=MORESTYLE.Variables.TextRectThickness,
     padding=MORESTYLE.Variables.TextRectPadding,
-    coltxt=CImGui.c_get(IMGUISTYLE.Colors, CImGui.ImGuiCol_Text)
+    coltxt=CImGui.c_get(IMGUISTYLE.Colors, CImGui.ImGuiCol_Text),
+    colbd=MORESTYLE.Colors.ShowTextRect
 )
     draw_list = CImGui.GetWindowDrawList()
     availwidth = CImGui.GetContentRegionAvail().x
     nochild || CImGui.SetCursorScreenPos(CImGui.GetCursorScreenPos() .+ padding)
-    nochild || CImGui.BeginChild("TextRect", size .- 2padding, ImGuiChildFlags_None)
+    nochild || CardChild("TextRect", size .- 2padding)
     CImGui.SetCursorScreenPos(CImGui.GetCursorScreenPos() .+ padding .+ thickness)
     CImGui.PushTextWrapPos(nochild ? availwidth - padding[1] : 0)
     CImGui.PushStyleColor(CImGui.ImGuiCol_Text, coltxt)
@@ -63,12 +64,12 @@ function TextRect(
     CImGui.PopStyleColor()
     CImGui.PopTextWrapPos()
     nochild || (update && CImGui.SetScrollHereY(1))
-    nochild || CImGui.EndChild()
+    nochild || EndCard()
     rmin, rmax = CImGui.GetItemRectMin(), CImGui.GetItemRectMax()
     nochild && ColoredButton(""; size=(Cfloat(0), thickness + padding[2]), colbt=[0, 0, 0, 0], colbth=[0, 0, 0, 0], colbta=[0, 0, 0, 0])
     recta = nochild ? rmin .- padding : rmin .- padding .+ thickness
     rectb = nochild ? CImGui.ImVec2(rmin.x + availwidth .- 2padding[1] .- 2thickness, rmax.y + padding[2]) : rmax .+ padding .- thickness
-    CImGui.AddRect(draw_list, recta, rectb, MORESTYLE.Colors.ShowTextRect, bdrounding, thickness)
+    CImGui.AddRect(draw_list, recta, rectb, colbd, bdrounding, thickness)
     recta, rectb
 end
 
@@ -235,7 +236,7 @@ function draw(dr::DragRect)
     CImGui.AddRect(
         drawlist, dr.posmin, dr.posmax,
         dr.dragging ? dr.colbda : dr.hovered && !dr.griphovered && !dr.gripdragging ? dr.colbdh : dr.colbd,
-        dr.bdrounding, dr.thickness, ImDrawFlags_RoundCornersAll
+        dr.bdrounding, dr.thickness, ImDrawFlags_RoundAll
     )
 end
 

@@ -346,9 +346,10 @@ function _mdrenderline!(spans::Vector{MDSpan})
                 )
             elseif sp.style == :strike
                 y = (rmin.y + rmax.y) / 2
-                CImGui.AddLine(dl, (rmin.x, y), (rmax.x, y), _u32(col))
+                #原生签名(颜色 ImU32)不走 Extensions 的 AddLine 扩展,需自带 StrokeLegacy 保持 1px 线清晰
+                CImGui.AddLine(dl, (rmin.x, y), (rmax.x, y), _u32(col), 1.0, ImDrawFlags_StrokeLegacy)
             elseif sp.style == :link
-                CImGui.AddLine(dl, (rmin.x, rmax.y - 1), (rmax.x, rmax.y - 1), _u32(linkcol))
+                CImGui.AddLine(dl, (rmin.x, rmax.y - 1), (rmax.x, rmax.y - 1), _u32(linkcol), 1.0, ImDrawFlags_StrokeLegacy)
                 if CImGui.IsItemHovered()
                     isempty(sp.url) || CImGui.SetItemTooltip(sp.url)
                     CImGui.IsMouseClicked(0) && !isempty(sp.url) && Threads.@spawn DefaultApplication.open(sp.url)

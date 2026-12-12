@@ -381,7 +381,7 @@ let
         if ColoredButtonRect(
             stcstr(MORESTYLE.Icons.SelectPath, " ", mlstr("Workplace"));
             size=(6ftsz, bth),
-            colbt=zeros(4),
+            # colbt=zeros(4),
             coltxt=MORESTYLE.Colors.HighlightText,
             colrect=MORESTYLE.Colors.ItemBorder
         )
@@ -391,11 +391,13 @@ let
         TextRect(
             WORKPATH;
             size=(CImGui.GetContentRegionAvail().x, bth),
+            padding=[0, 0],
             coltxt=if WORKPATH == mlstr("no workplace selected!!!")
                 MORESTYLE.Colors.ErrorText
             else
                 CImGui.c_get(IMGUISTYLE.Colors, CImGui.ImGuiCol_Text)
-            end
+            end,
+            colbd=zeros(4)
         )
         if WORKPATH != oldworkpath
             if isdir(WORKPATH)

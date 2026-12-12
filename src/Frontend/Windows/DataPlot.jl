@@ -602,10 +602,11 @@ function renderplots(dtps::Vector{DataPlot}, id)
                 fdl = CImGui.GetForegroundDrawList()
                 sps = sel[:spx]
                 col = CImGui.GetColorU32(CImGui.ImGuiCol_Text)
+                #StrokeLegacy:1.93 起 AddLine 不再带 0.5px 偏移,补上以保持线段清晰(见 Extensions.jl)
                 for j in 2:length(sps)
-                    CImGui.AddLine(fdl, sps[j-1], sps[j], col, 2)
+                    CImGui.AddLine(fdl, sps[j-1], sps[j], col, 2, ImDrawFlags_StrokeLegacy)
                 end
-                sel[:closed][] && length(sps) >= 3 && CImGui.AddLine(fdl, sps[end], sps[1], col, 2)
+                sel[:closed][] && length(sps) >= 3 && CImGui.AddLine(fdl, sps[end], sps[1], col, 2, ImDrawFlags_StrokeLegacy)
                 selcol = CImGui.ColorConvertFloat4ToU32(CImGui.ImVec4(MORESTYLE.Colors.WarnText...))
                 for (j, p) in enumerate(sps)
                     CImGui.AddCircleFilled(fdl, p, 5, col)
