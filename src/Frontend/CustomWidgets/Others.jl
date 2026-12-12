@@ -51,12 +51,13 @@ function TextRect(
     thickness=MORESTYLE.Variables.TextRectThickness,
     padding=MORESTYLE.Variables.TextRectPadding,
     coltxt=CImGui.c_get(IMGUISTYLE.Colors, CImGui.ImGuiCol_Text),
-    colbd=MORESTYLE.Colors.ShowTextRect
+    colbd=MORESTYLE.Colors.ShowTextRect,
+    colbg=nothing
 )
     draw_list = CImGui.GetWindowDrawList()
     availwidth = CImGui.GetContentRegionAvail().x
     nochild || CImGui.SetCursorScreenPos(CImGui.GetCursorScreenPos() .+ padding)
-    nochild || CardChild("TextRect", size .- 2padding)
+    nochild || CardChild("TextRect", size .- 2padding; bg=colbg)
     CImGui.SetCursorScreenPos(CImGui.GetCursorScreenPos() .+ padding .+ thickness)
     CImGui.PushTextWrapPos(nochild ? availwidth - padding[1] : 0)
     CImGui.PushStyleColor(CImGui.ImGuiCol_Text, coltxt)

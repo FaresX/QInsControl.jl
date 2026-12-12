@@ -397,7 +397,8 @@ let
             else
                 CImGui.c_get(IMGUISTYLE.Colors, CImGui.ImGuiCol_Text)
             end,
-            colbd=zeros(4)
+            colbd=zeros(4),
+            colbg=MORESTYLE.Colors.ToolBarBg
         )
         if WORKPATH != oldworkpath
             if isdir(WORKPATH)
